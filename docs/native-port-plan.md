@@ -186,7 +186,7 @@ PSG tone on A, written straight to the DS registers; a tiny ROM image built alon
 - The host's settings and console file go under `XDG_CONFIG_HOME`/`XDG_STATE_HOME`, pointed into the package
   folder by the run script (`/root/.local` is read-only on the MiSTer).
 
-## M4: the DoS module boots (in progress)
+## M4: the DoS module boots (boot reached 2026-12-20, under qemu)
 
 **Approach: run the game's own ARM code natively first, replace it with C function by function.** The MiSTer's
 A9 runs ARMv5TE code as is, and NitroSDK-PC already maps the DS's memory at the DS's own addresses (0x02000000 main
@@ -215,6 +215,25 @@ before anything runs:
   (36 of 41 files compile as is; the rest need small header fixes). DoS's SDK 2.0 struct layouts are checked where the
   game's code and the layer share a structure (threads, files, alarms).
 - Downside: this only runs on ARM; an x86 PC build comes once the game is all C.
+
+### Status (2026-12-20)
+Under qemu the module runs the game from the ROM past the logos into the intro (frame 1,200 shows the intro scene on
+the top screen, no stop). 106 library entries patched to the layer or to stand-ins, 7 veneers, 3 stubs never called.
+What it took, in order of the stops:
+- BIOS calls, cache and CP15 operations (privileged on Linux) → C stand-ins (`port/dos_module/dos_bios.c`).
+- SDK 2.0 layouts: the layer builds with SDK 2.0 `version.h` and CodeWarrior's 4-byte u64 alignment, so threads
+  and the IRQ thread queue match the game's; the layer's FinishHandler and thread start got SDK 2.0 branches.
+- Card: CARD_Init/ReadRom/IdentifyBackup and the two SDK 2.0 backup requests (read; program+verify, 6 arguments
+  each) go to the layer, which reads and writes the host's backup file.
+- GBA slot: empty. CTRDG_Init a no-op, header read and cartridge test answer "none".
+- **M1 names that were wrong** and stopped the run: PXI_InitFifo / PXI_IsCallbackReady / PXI_SetFifoRecvCallback
+  (two were named as FS functions), the context functions, the CARD lock functions, PXI_SendWordByFifo (unnamed),
+  and OS_SetIrqFunction / OS_GetIrqFunction (swapped; the layer's PXI handler never reached the IRQ table). Names
+  placed by position only stay suspect; each one the layer relies on is checked against the instructions when used.
+- Native spin loops are fine as long as what they wait for arrives at an SDK call (the layer delivers interrupts
+  where IRQs get re-enabled and in OS_Halt). There is no preemption.
+
+Next: run to the title screen and through to a room (M5), with frames compared against the recomp; then on the MiSTer.
 
 ## M3: 2D on Pinedra (2026-12-20)
 
