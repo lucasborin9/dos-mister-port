@@ -97,12 +97,30 @@ this, the libraries' one is the suffix that game code (the overlays) calls least
   0x01FFE0B0 onward (6 functions) is SDK, called only by the SDK.
 - No published NitroSDK signatures were found (searched 2026-12-20: Ghidra FID, IDA FLIRT, ds-decomp). The recomp
   framework doesn't name SDK functions either.
-- `tools/decomp/libnames.py` matches structure: hardware registers named (header inline functions expanded into
-  their callers), call order aligned from matched pairs. First result: 59 of 1,014 named, 22 of the 248. The ones
-  resting on registers look right (GX_Init, G3X_Init, G3X_Reset, the VRAMCNT setters, PM_GoSleepMode); the ones on a
-  single call vote need checking.
-- Next: finish the 248 semi-manually, starting from the matcher's candidates and the SDK's public API, and check
-  each one against the source's behaviour. The recomp stays the behaviour oracle once the module links.
+- `tools/decomp/libnames.py` (structure against clang builds of the sources) stalled at about 30 of the 248.
+- **`tools/decomp/libalign.py` works from link order.** pokediamond links the same NitroSystem, NitroSDK and C
+  library objects in the same order (its `arm9.lsf`), with the same compiler. 183 of its 280 library objects are
+  kept as disassembly with the original instructions; the rest are matching C, compiled with clang for reference.
+  - One ordered alignment of DoS's library functions against pokediamond's. Against disassembly, instructions
+    are compared with addresses and names blanked, after putting both disassemblers into one spelling (`ip`/`r12`,
+    register ranges, `hs`/`cs`, decimal immediates, and DoS's `ldmia {..,lr}` + `bx lr` returns, an older
+    compiler's, folded into `{..,pc}`). Against C: hardware registers, rare constants, size within 2x.
+  - Near-identical pairs pass names down their calls; runs of unnamed functions between two anchors are paired in
+    order.
+  - **DoS lays some C objects out in reverse source order** (GX.c, GX_vramcnt.c, GX_bgcnt.c, GX_g3imm.c, GX_g3x.c,
+    checked by registers), others in source order. Both orders are offered.
+  - The linker drops functions nothing calls, so DoS's runs are often shorter than pokediamond's.
+- `tools/decomp/libnames_manual.txt`: 55 names set by hand from registers, bit masks, literal-pool targets and the
+  reversed order (GX, GX_state, GX_vramcnt, GX_bgcnt, G2, G3 immediate, G3X, and the FIFO/copy helpers they
+  call). The aligner takes them as fixed.
+- **Result (2026-12-20): 628 of 999 library functions named; 181 of the 248 game code references.** Each name is
+  checked against its callees (the DoS callees already named should be among the source's callees) and, against
+  C, its registers: 103 of the 181 pass, 78 are marked to check. 67 have no name yet, mostly in the NNS sound
+  archive streaming code, FX/MTX, GX texture loads, OS arena/alloc, MI DMA, and the C runtime's soft-float.
+- **A library function left unnamed isn't a blocker**: it can be decompiled with the game code like any other
+  function. A wrong name is worse than none, so the 78 to check get the same by-hand pass as GX before M1c uses
+  them.
+- Next: the by-hand pass over the 78 to check and the 67 unnamed (same method as GX), then M1c.
 
 ## M3: 2D on Pinedra (2026-12-20)
 

@@ -326,6 +326,7 @@ def main():
     ap.add_argument("libref")
     ap.add_argument("--config", required=True)
     ap.add_argument("--out")
+    ap.add_argument("--manual", help="names given by hand: 'address name' lines, taken as fixed")
     ap.add_argument("--min", type=float, default=2.0, help="lowest pair score kept against disassembly")
     ap.add_argument("--cmin", type=float, default=0.5, help="lowest pair score kept against C (clang)")
     args = ap.parse_args()
@@ -340,7 +341,19 @@ def main():
     ref_index = {}
     for j, r in enumerate(ref):
         ref_index.setdefault(r["name"], j)
-    called = {}  # DoS function -> name, passed down calls
+    by_addr = {D[n]["addr"]: n for n in D}
+    manual = {}
+    if args.manual:
+        for line in open(args.manual):
+            f = line.split("#")[0].split()
+            if len(f) >= 2:
+                d = by_addr[int(f[0], 16)]
+                manual[d] = f[1]
+                # The reversed copy of a C object comes second: anchor manual names there when both exist
+                js = [j for j, r in enumerate(ref) if r["name"] == f[1]]
+                if js and d in seq:
+                    score.forced[d] = js[-1]
+    called = dict(manual)  # DoS function -> name, passed down calls (and the manual names)
     for rnd in range(6):
         names = {}
         for d, j in global_align(seq, ref, score):
@@ -418,12 +431,16 @@ def main():
             names[d] = (rr[k], "gap?", 0.0)
             weak += 1
     print(f"  shorter runs aligned on size: {weak}")
-    rank = {"exact": 0, "unique": 0, "call": 1, "asm": 2, "c": 3, "gap": 4, "gap?": 5}
+    rank = {"manual": -1, "exact": 0, "unique": 0, "call": 1, "asm": 2, "c": 3, "gap": 4, "gap?": 5}
     final, used_names = {}, set()
     for d, (j, why, s) in sorted(names.items(), key=lambda kv: (rank[kv[1][1]], -kv[1][2])):
         if ref[j]["name"] not in used_names:
             used_names.add(ref[j]["name"])
             final[d] = (ref[j]["name"], ref[j]["obj"], why, s)
+    for d, y in manual.items():
+        for x in [x for x, v in final.items() if v[0] == y and x != d]:
+            del final[x]
+        final[d] = (y, final.get(d, (y, "?"))[1] if final.get(d, (None,))[0] == y else "?", "manual", ANCHOR)
     for x, y in called.items():
         if x not in final and y not in {v[0] for v in final.values()}:
             final[x] = (y, "?", "call", ANCHOR)

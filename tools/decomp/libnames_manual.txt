@@ -1,0 +1,67 @@
+# DoS library functions named by hand (M1b): "address name  # evidence".
+# Addresses and NitroSDK/NitroSystem names only. libalign.py takes these as fixed and aligns the rest around them.
+# DoS lays out GX.c and GX_vramcnt.c in reverse source order.
+
+# GX.c
+0x0205bf10 GXx_SetMasterBrightness_  # no register literal (address is an argument), first of GX.c reversed
+0x0205bf3c GXS_SetGraphicsMode       # writes 0x04001000
+0x0205bf58 GX_SetGraphicsMode
+0x0205bfcc GX_DispOn                 # restores the saved display mode into DISPCNT bits 16-17
+0x0205c018 GX_DispOff                # saves DISPCNT bits 16-17, clears them
+0x0205c060 GX_VBlankIntr             # DISPSTAT bit 3
+0x0205c090 GX_HBlankIntr             # DISPSTAT bit 4
+0x0205c0c0 GX_Init
+# GX_state.c
+0x0205c258 GX_InitGXState            # zeroes the 13 u16 fields of the bank state at 0x0219a818, clears VRAMCNT
+# GX_vramcnt.c (bank state at 0x0219a818: lcdc bg obj arm7 tex texPltt clrImg bgExt objExt subBg subObj ...)
+0x0205c2d8 GX_DisableBankForLCDC     # tail call disableBankForX_(&state.lcdc)
+0x0205c2ec disableBankForX_          # writes every VRAMCNT register
+0x0205c3d0 GX_ResetBankForTexPltt    # tail call resetBankForX_(&state.texPltt)
+0x0205c3e4 GX_ResetBankForTex        # tail call resetBankForX_(&state.tex)
+0x0205c3f8 resetBankForX_            # moves the field's banks to lcdc, calls GX_VRAMCNT_SetLCDC_
+0x0205c430 GX_SetBankForSubOBJ       # VRAMCNT_D, VRAMCNT_I
+0x0205c4ac GX_SetBankForSubBG        # VRAMCNT_C, H, I
+0x0205c558 GX_SetBankForLCDC         # state.lcdc |= arg, tail call GX_VRAMCNT_SetLCDC_
+0x0205c578 GX_SetBankForTexPltt      # VRAMCNT_E, F, G
+0x0205c66c GX_SetBankForTex          # VRAMCNT_A-D and DISP3DCNT
+0x0205c870 GX_SetBankForOBJ          # VRAMCNT_A, B, E, F, G
+0x0205c9dc GX_SetBankForBG           # VRAMCNT_A-G
+0x0205cc94 GX_VRAMCNT_SetLCDC_       # every VRAMCNT register, last of GX_vramcnt.c reversed
+# GX_bgcnt.c (reversed; G2_GetBG3CharPtr, G2_GetBG0CharPtr, G2S_GetBG1ScrPtr, G2S_GetBG0ScrPtr stripped)
+0x0205cd4c G2S_GetBG3CharPtr         # sub DISPCNT, sub BG3CNT
+0x0205cd9c G2S_GetBG2CharPtr         # sub DISPCNT, sub BG2CNT
+0x0205cde4 G2_GetBG2CharPtr          # BG2CNT
+0x0205ce3c G2S_GetBG1CharPtr         # sub BG1CNT
+0x0205ce5c G2_GetBG1CharPtr          # BG1CNT
+0x0205ce90 G2S_GetBG0CharPtr         # sub BG0CNT
+0x0205ceb0 G2S_GetBG3ScrPtr          # sub DISPCNT, sub BG3CNT
+0x0205cf30 G2_GetBG3ScrPtr           # BG3CNT
+0x0205cfbc G2S_GetBG2ScrPtr          # sub DISPCNT, sub BG2CNT
+0x0205d03c G2_GetBG2ScrPtr           # BG2CNT
+0x0205d0c8 G2_GetBG1ScrPtr           # BG1CNT
+0x0205d0fc G2_GetBG0ScrPtr           # BG0CNT
+# GX_g2.c
+0x0205d130 G2x_SetBlendAlpha_        # effect bits 0x40, two planes and two EVs packed into *reg
+# GX_g3imm.c (reversed)
+0x0205d14c G3_MultMtx33              # GXFIFO command 0x1a, then 36 bytes
+0x0205d168 G3_MultMtx43              # GXFIFO command 0x19, then 48 bytes
+0x0205d184 G3_LoadMtx43              # GXFIFO command 0x17, then 48 bytes
+# GX_g3x.c (reversed; matches NitroSDK's g3x.c order read backwards)
+0x0205d1a0 GXi_NopClearFifo128_      # 128 zero words to the FIFO
+0x0205d234 G3X_GetMtxStackLevelPJ    # GXSTAT busy bit, bit 13
+0x0205d260 G3X_GetMtxStackLevelPV    # GXSTAT busy bit, bits 8-12
+0x0205d28c G3X_InitTable             # edge colour, fog table, toon table
+0x0205d344 G3X_SetClearColor         # CLEAR_COLOR, CLEAR_DEPTH
+0x0205d374 G3X_SetFogTable           # copies to FOG_TABLE
+0x0205d388 G3X_GetVectorMtx          # 36 bytes from VECMTX_RESULT
+0x0205d3d0 G3X_GetClipMtx            # 64 bytes from CLIPMTX_RESULT
+0x0205d418 G3X_SetFog                # DISP3DCNT, FOG_OFFSET
+0x0205d46c G3X_ResetMtxStack         # calls both level getters; before InitMtxStack in the reversed order
+0x0205d518 G3X_InitMtxStack
+0x0205d5c8 G3X_ClearFifo             # calls GXi_NopClearFifo128_
+0x0205d5fc G3X_Reset                 # DISP3DCNT, POLYGON_ATTR, TEXIMAGE_PARAM, PLTT_BASE
+0x0205d684 G3X_Init
+# Callees fixed by the above
+0x0205e940 GX_SendFifo48B            # G3_MultMtx43/G3_LoadMtx43 tail-call it with GXFIFO
+0x02061e5c MI_Copy36B                # G3_MultMtx33 and G3X_GetVectorMtx (3x3)
+0x02061e9c MI_Copy64B                # G3X_GetClipMtx (4x4)
