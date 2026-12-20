@@ -462,7 +462,13 @@ def main():
                     hits += 1
                 else:
                     misses += 1
-        regs_ok = name not in ref_regs or ref_regs[name] == D[d]["regs"]
+        # clang often builds a register address without a literal, so only registers on both sides that
+        # share nothing count against a name; names set by hand carry their own evidence
+        rr = ref_regs.get(name, frozenset())
+        regs_ok = not (rr and D[d]["regs"]) or bool(rr & D[d]["regs"])
+        if why == "manual":
+            check[d] = "ok"
+            continue
         check[d] = "ok" if not misses and regs_ok else f"check(calls {hits}/{hits + misses}{'' if regs_ok else ', regs'})"
     ev = collections.Counter(why for _, _, why, _ in final.values())
     for kind in ("ok", "check"):

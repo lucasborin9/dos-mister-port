@@ -110,17 +110,26 @@ this, the libraries' one is the suffix that game code (the overlays) calls least
   - **DoS lays some C objects out in reverse source order** (GX.c, GX_vramcnt.c, GX_bgcnt.c, GX_g3imm.c, GX_g3x.c,
     checked by registers), others in source order. Both orders are offered.
   - The linker drops functions nothing calls, so DoS's runs are often shorter than pokediamond's.
-- `tools/decomp/libnames_manual.txt`: 55 names set by hand from registers, bit masks, literal-pool targets and the
-  reversed order (GX, GX_state, GX_vramcnt, GX_bgcnt, G2, G3 immediate, G3X, and the FIFO/copy helpers they
-  call). The aligner takes them as fixed.
-- **Result (2026-12-20): 628 of 999 library functions named; 181 of the 248 game code references.** Each name is
-  checked against its callees (the DoS callees already named should be among the source's callees) and, against
-  C, its registers: 103 of the 181 pass, 78 are marked to check. 67 have no name yet, mostly in the NNS sound
-  archive streaming code, FX/MTX, GX texture loads, OS arena/alloc, MI DMA, and the C runtime's soft-float.
-- **A library function left unnamed isn't a blocker**: it can be decompiled with the game code like any other
-  function. A wrong name is worse than none, so the 78 to check get the same by-hand pass as GX before M1c uses
-  them.
-- Next: the by-hand pass over the 78 to check and the 67 unnamed (same method as GX), then M1c.
+- `tools/decomp/libnames_manual.txt`: **218 names set by hand**, each with its evidence: registers and bit masks,
+  the FS command number a function sends, the matrix a rotation writes, the CP15 cache operation, which BG pointer
+  getter or VRAM address a load uses, literal-pool targets, callers and callees, and the file's order. Covers GX,
+  GX_state, GX_vramcnt, GX_bgcnt, G2, G3 immediate, G3X, G3 util, GX loads, FX/MTX/VEC, MI DMA and memory, OS
+  interrupts, threads, messages, mutexes, cache, arena, alloc, system, FS file/ROM/archive/overlay, the
+  soft-float runtime and the NNS frame heap. The aligner takes them as fixed.
+- **Reverse layout is common.** Most of DoS's C objects are laid out in reverse source order compared with
+  pokediamond's C (GX, FX_vec, OS_interrupt/message/mutex/arena/alloc, FS_rom/overlay, NNS frame heap...), a few
+  in source order (OS_system, OS_cache, MI_memory). The automatic C matching got several of these backwards (G3_RotX
+  and G3_RotZ swapped, MI_WaitDma named MI_StopDma); the hand pass fixed them.
+- **Result (2026-12-20): 690 of 999 library functions named; 223 of the 248 game code references, 204 of them
+  consistent** (hand-named, instruction-for-instruction, or callees agreeing). 19 are marked to check: wireless
+  (WM), card (CARD), cartridge (CTRDG), a few NNS sound and OS init functions resting on partial callee agreement
+  or on order alone. 25 have no name: the NNS sound archive streaming API (pokediamond doesn't use it, so there
+  is no reference), a handful of tiny OS/PM/MATH helpers that match too many candidates, and two BIOS stubs.
+- **What M1c takes:** only the 204 consistent names go into `decomp/config`. The 19 to check and the 25 unnamed
+  are decompiled with the game code like any other function, or named when the NitroSDK-PC link in M4 shows
+  which SDK call each one stands for. WM/CARD/CTRDG are among the parts NitroSDK-PC's `sdk/` layer replaces
+  anyway.
+- Next: M1c.
 
 ## M3: 2D on Pinedra (2026-12-20)
 
