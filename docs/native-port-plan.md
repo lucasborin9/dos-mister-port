@@ -131,6 +131,15 @@ this, the libraries' one is the suffix that game code (the overlays) calls least
   anyway.
 - Next: M1c.
 
+### M1c: names into the decomp config (done 2026-12-20)
+- `tools/decomp/apply_libnames.py` writes libalign's checked names into `decomp/config/arm9` symbols.txt (main,
+  ITCM, DTCM). Only names that passed the check are written; the rest keep their `func_` names. Relocations
+  refer to addresses, so nothing else changes.
+- **573 library functions renamed, 204 of them referenced by game code.** `dsd delink` and `dsd lcf` still pass.
+- The 44 game-referenced library functions left as `func_` (19 to check, 25 unnamed) are decompiled with the game
+  code, or named when the NitroSDK-PC link (M4) shows which SDK call each one stands for.
+- M1 is done: ~4,750 game functions to decompile, 204 library calls resolved to SDK/NitroSystem/C library names.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
