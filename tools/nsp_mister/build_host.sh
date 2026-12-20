@@ -25,7 +25,7 @@ for f in "$H"/*.c; do
   case "$(basename "$f")" in net.c) ;; *) SRCS="$SRCS $f" ;; esac
 done
 
-"$CC" -std=gnu11 -O2 -g -fno-omit-frame-pointer -Wall -Wno-unused-parameter -D_GNU_SOURCE -DDOS_MISTER "$@" \
+"$CC" -std=gnu11 -O2 -g -fno-omit-frame-pointer -Wall -Wno-unused-parameter -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64 -DDOS_MISTER "$@" \
   -I"$H" -I"$N/include" -I"$GEN" -I"$N/third_party/stb" \
   $SRCS "$N/third_party/stb/stb_truetype.c" \
   "$PORT/port/nsp_mister/nsp_mister.c" "$PORT/port/nsp_mister/net_stub.c" "$PORT/port/mister/mister_present.c" "$PORT/port/gl3d/gpu3d_gl.c" \
