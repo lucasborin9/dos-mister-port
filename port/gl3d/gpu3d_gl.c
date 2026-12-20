@@ -24,6 +24,10 @@
 //   DOS_GL_SCALE=N             draws at N times the DS's size (default 1)
 //   DOS_GL_READBACK=0|1        reads each frame back for line() (default 1); 0 for timing
 //   DOS_GL_SHOW=1              (sdl) shows the window
+//
+// Composite mode (dos_gl3d_set_composite, for the 2D renderer port/gl2d): each render clears only the depth of the
+// 3D screen's rectangle (and its colour only when the clear colour is not transparent), into whatever the 2D layers
+// behind it drew, and Finish neither swaps nor reads back: the caller does.
 
 #include "gpu3d.h"
 #include "gpu3d_internal.h"
@@ -139,7 +143,8 @@ enum {
     X(void, ReadPixels, (int, int, int, int, unsigned, unsigned, void *))                                             \
     X(void, PixelStorei, (unsigned, int))                                                                             \
     X(const unsigned char *, GetString, (unsigned))                                                                   \
-    X(void, Finish, (void))
+    X(void, Finish, (void))                                                                                           \
+    X(void, Scissor, (int, int, int, int))
 
 #define GL_DECLARE(ret, name, args) static ret(*gl_##name) args;
 GL_FUNCS(GL_DECLARE)
@@ -152,6 +157,9 @@ static SDL_Window *sWindow;
 static bool sWindowVertices;
 static int sScale = 1;
 static bool sReadback = true;
+
+static void *sLib;
+static bool sComposite;
 
 static void *GetPinedra(void *lib, const char *name) {
     static void *(*proc)(const char *);
@@ -173,6 +181,7 @@ static bool OpenPinedra(void) {
     *(void **)&open = dlsym(lib, "pnd_gl_open");
     *(void **)&interval = dlsym(lib, "pnd_gl_swap_interval");
     *(void **)&pnd_swap = dlsym(lib, "pnd_gl_swap");
+    sLib = lib;
     if (open == NULL || pnd_swap == NULL) {
         fprintf(stderr, "[gl3d] libGL.so.1 is not Pinedra's\n");
         return false;
@@ -653,7 +662,18 @@ static void Begin(void) {
     gl_ClearColor((clear & 31) / 31.0f, ((clear >> 5) & 31) / 31.0f, ((clear >> 10) & 31) / 31.0f,
                   ((clear >> 16) & 31) / 31.0f);
     gl_ClearDepth(clearDepth);
-    gl_Clear(K_COLOR_BUFFER_BIT | K_DEPTH_BUFFER_BIT);
+    if (sComposite) {
+        gl_Enable(K_SCISSOR_TEST);
+        gl_Scissor(0, WINDOW_H - HEIGHT * sScale, WIDTH * sScale, HEIGHT * sScale);
+        gl_Clear(((clear >> 16) & 31) ? K_COLOR_BUFFER_BIT | K_DEPTH_BUFFER_BIT : K_DEPTH_BUFFER_BIT);
+        gl_Disable(K_SCISSOR_TEST);
+        // The 2D renderer sets its own arrays between renders
+        gl_VertexPointer(4, K_FLOAT, sizeof(GlVertex), &sVertices[0].x);
+        gl_TexCoordPointer(2, K_FLOAT, sizeof(GlVertex), &sVertices[0].s);
+        gl_ColorPointer(4, K_UNSIGNED_BYTE, sizeof(GlVertex), &sVertices[0].r);
+    } else {
+        gl_Clear(K_COLOR_BUFFER_BIT | K_DEPTH_BUFFER_BIT);
+    }
     sStateValid = false;
 }
 
@@ -743,6 +763,9 @@ static void GlFinish(void) {
         return;
     }
     sPending = false;
+    if (sComposite) {
+        return;
+    }
     if (!sReadback) {
         Swap();
         return;
@@ -765,6 +788,20 @@ static void GlFinish(void) {
 static const uint32_t *GlLine(int y) { return sOutput[y]; }
 
 static const Gpu3dRenderer sGl = {GlRender, GlRenderAgain, GlFinish, GlLine};
+
+// ---- Shared with the 2D renderer (port/gl2d) -------------------------------------------------------------------
+void dos_gl3d_set_composite(int on) { sComposite = on != 0; }
+void *dos_gl_proc(const char *name) {
+    return sBackend == 1 ? GetPinedra(sLib, name) : sBackend == 2 ? (void *)SDL_GL_GetProcAddress(name) : NULL;
+}
+void dos_gl_swap(void) { Swap(); }
+int dos_gl_scale(void) { return sScale; }
+int dos_gl_window_vertices(void) { return sWindowVertices; }
+int dos_gl_backend(void) { return sBackend; }
+void dos_gl_window_size(int *w, int *h) {
+    *w = WINDOW_W;
+    *h = WINDOW_H;
+}
 
 const Gpu3dRenderer *pc_gpu3d_gl_init(void) {
     const char *backend = getenv("DOS_GL_BACKEND");

@@ -323,7 +323,7 @@ index 8eff0cc..7bc8992 100644
      const bool audio_failed = audio_queue_error ||
          (require_audio &&
 diff --git a/runner/src/gpu2d.cpp b/runner/src/gpu2d.cpp
-index 1f7fc68..464d4e5 100644
+index 1f7fc68..45edef6 100644
 --- a/runner/src/gpu2d.cpp
 +++ b/runner/src/gpu2d.cpp
 @@ -1,4 +1,7 @@
@@ -462,6 +462,157 @@ index 1f7fc68..464d4e5 100644
      if(engine==0&&job.survivors&&(g_survivors[job.buffer].row(y)[nds_survivors::Flags]&nds_survivors::Needs3D)) {
          render_survivor_line(job,sc);return;
      }
+@@ -2356,7 +2459,134 @@ struct PoolShutdownGuard {
+ };
+ PoolShutdownGuard g_pool_shutdown_guard{};
+ 
++// dos-mister: 2D capture for the 2D-on-Pinedra replay benchmark.
++//   DOS_G2_CAPTURE=<file>  DOS_G2_CAPTURE_FRAMES=<n, default 120>
++// Per frame (at line 0): POWCNT, and every 1 KiB chunk of the engines' BG/OBJ
++// VRAM, extended palettes, palette and OAM that changed since the last frame.
++// Per scanline: each engine's register block when it changed, and palette/OAM
++// chunks that changed mid-frame. After each frame: the two output screens.
++// The file holds game data from the user's ROM: keep it local, never in the
++// repository.
++enum : uint8_t { G2CAP_FRAME = 1, G2CAP_CHUNK = 2, G2CAP_REGS = 3, G2CAP_REF = 4, G2CAP_MIDCHUNK = 5 };
++enum : uint8_t { G2R_BG_A, G2R_BG_B, G2R_OBJ_A, G2R_OBJ_B, G2R_BGEXT_A, G2R_BGEXT_B,
++                 G2R_OBJEXT_A, G2R_OBJEXT_B, G2R_PAL, G2R_OAM, G2R_COUNT };
++constexpr uint32_t kG2capChunk = 1024u;
++constexpr uint32_t kG2capSize[G2R_COUNT] = {0x80000, 0x20000, 0x40000, 0x20000, 0x8000, 0x8000,
++                                             0x2000, 0x2000, 0x800, 0x800};
++#pragma pack(push, 1)
++struct G2capRegs {
++    uint32_t dispcnt; uint16_t bgcnt[4], bgx[4], bgy[4];
++    int16_t pa[2], pb[2], pc[2], pd[2]; int32_t refx[2], refy[2];
++    uint8_t win[12]; uint8_t mosaic[4]; uint16_t bldcnt, bldalpha; uint8_t evy;
++    uint16_t master_bright; uint32_t capture;
++};
++#pragma pack(pop)
++struct G2Capture {
++    FILE* f = nullptr;
++    int state = 0;   // 0 unchecked, 1 off, 2 recording, 3 done
++    unsigned frames = 0, limit = 120;
++    bool first = true, in_frame = false;
++    std::vector<uint8_t> kept[G2R_COUNT], fresh;
++    G2capRegs last[2]{};
++    bool have_last[2]{};
++};
++G2Capture g_g2cap;
++void g2cap_put(const void* p, size_t n) { std::fwrite(p, 1, n, g_g2cap.f); }
++template <class T> void g2cap_val(T v) { g2cap_put(&v, sizeof v); }
++bool g2cap_on() {
++    if (g_g2cap.state == 0) {
++        g_g2cap.state = 1;
++        if (const char* path = std::getenv("DOS_G2_CAPTURE")) {
++            g_g2cap.f = std::fopen(path, "wb");
++            if (g_g2cap.f) {
++                if (const char* n = std::getenv("DOS_G2_CAPTURE_FRAMES"))
++                    g_g2cap.limit = static_cast<unsigned>(std::strtoul(n, nullptr, 10));
++                for (unsigned r = 0; r < G2R_COUNT; ++r) g_g2cap.kept[r].assign(kG2capSize[r], 0);
++                g_g2cap.fresh.resize(0x80000);
++                g2cap_put("DOSG2\0\0\0", 8);
++                g_g2cap.state = 2;
++                std::fprintf(stderr, "[dos-g2cap] recording %u frames to %s\n", g_g2cap.limit, path);
++            }
++        }
++    }
++    return g_g2cap.state == 2;
++}
++void g2cap_read_region(unsigned r) {
++    uint8_t* d = g_g2cap.fresh.data();
++    const uint32_t size = kG2capSize[r];
++    auto words = [&](auto fn) {
++        for (uint32_t a = 0; a < size; a += 4) { const uint32_t v = fn(a); std::memcpy(d + a, &v, 4); }
++    };
++    switch (r) {
++    case G2R_BG_A: words([](uint32_t a) { return nds_vram_read_bg(0, a, 4); }); break;
++    case G2R_BG_B: words([](uint32_t a) { return nds_vram_read_bg(1, a, 4); }); break;
++    case G2R_OBJ_A: words([](uint32_t a) { return nds_vram_read_obj(0, a, 4); }); break;
++    case G2R_OBJ_B: words([](uint32_t a) { return nds_vram_read_obj(1, a, 4); }); break;
++    case G2R_BGEXT_A: words([](uint32_t a) { return nds_vram_read_bg_extpal(0, a, 4); }); break;
++    case G2R_BGEXT_B: words([](uint32_t a) { return nds_vram_read_bg_extpal(1, a, 4); }); break;
++    case G2R_OBJEXT_A: words([](uint32_t a) { return nds_vram_read_obj_extpal(0, a, 4); }); break;
++    case G2R_OBJEXT_B: words([](uint32_t a) { return nds_vram_read_obj_extpal(1, a, 4); }); break;
++    case G2R_PAL: case G2R_OAM:
++        for (int e = 0; e < 2; ++e) {
++            const uint8_t* p = r == G2R_PAL ? nds_vram_renderer_palette(e) : nds_vram_renderer_oam(e);
++            if (p) std::memcpy(d + e * 0x400, p, 0x400); else std::memset(d + e * 0x400, 0, 0x400);
++        }
++        break;
++    }
++}
++void g2cap_chunks(unsigned r, bool all, uint8_t tag = G2CAP_CHUNK) {
++    g2cap_read_region(r);
++    uint8_t* kept = g_g2cap.kept[r].data();
++    for (uint32_t off = 0; off < kG2capSize[r]; off += kG2capChunk) {
++        if (!all && std::memcmp(kept + off, g_g2cap.fresh.data() + off, kG2capChunk) == 0) continue;
++        std::memcpy(kept + off, g_g2cap.fresh.data() + off, kG2capChunk);
++        g2cap_val<uint8_t>(tag); g2cap_val<uint8_t>(static_cast<uint8_t>(r));
++        g2cap_val<uint32_t>(off); g2cap_put(kept + off, kG2capChunk);
++    }
++}
++void g2cap_frame_start() {
++    if (!g2cap_on()) return;
++    g_g2cap.in_frame = true;
++    g2cap_val<uint8_t>(G2CAP_FRAME); g2cap_val<uint32_t>(g_g2cap.frames);
++    g2cap_val<uint16_t>(nds_powercontrol9());
++    for (unsigned r = 0; r < G2R_COUNT; ++r) g2cap_chunks(r, g_g2cap.first);
++    g_g2cap.first = false;
++}
++void g2cap_line(int y) {
++    if (g_g2cap.state != 2 || !g_g2cap.in_frame) return;
++    if (y > 0) { g2cap_chunks(G2R_PAL, false, G2CAP_MIDCHUNK); g2cap_chunks(G2R_OAM, false, G2CAP_MIDCHUNK); }
++    for (int e = 0; e < 2; ++e) {
++        const Unit& u = g_unit[e];
++        G2capRegs r{};
++        r.dispcnt = u.dispcnt;
++        for (int i = 0; i < 4; ++i) { r.bgcnt[i] = u.bgcnt[i]; r.bgx[i] = u.bgx[i]; r.bgy[i] = u.bgy[i]; }
++        for (int i = 0; i < 2; ++i) {
++            r.pa[i] = u.pa[i]; r.pb[i] = u.pb[i]; r.pc[i] = u.pc[i]; r.pd[i] = u.pd[i];
++            r.refx[i] = u.refx[i]; r.refy[i] = u.refy[i];
++        }
++        std::memcpy(r.win, u.win, 12);
++        r.mosaic[0] = u.bg_mosaic_x; r.mosaic[1] = u.bg_mosaic_y;
++        r.mosaic[2] = u.obj_mosaic_x; r.mosaic[3] = u.obj_mosaic_y;
++        r.bldcnt = u.bldcnt; r.bldalpha = u.bldalpha; r.evy = u.evy;
++        r.master_bright = u.master_bright; r.capture = u.capture;
++        if (g_g2cap.have_last[e] && std::memcmp(&r, &g_g2cap.last[e], sizeof r) == 0) continue;
++        g_g2cap.last[e] = r; g_g2cap.have_last[e] = true;
++        g2cap_val<uint8_t>(G2CAP_REGS); g2cap_val<uint8_t>(static_cast<uint8_t>(e));
++        g2cap_val<uint16_t>(static_cast<uint16_t>(y)); g2cap_put(&r, sizeof r);
++    }
++}
++void g2cap_frame_done() {
++    if (g_g2cap.state != 2 || !g_g2cap.in_frame) return;
++    g2cap_val<uint8_t>(G2CAP_REF);
++    for (int s = 0; s < 2; ++s) g2cap_put(g_fb[g_front][s].data(), 256 * 192 * 4);
++    if (++g_g2cap.frames >= g_g2cap.limit) {
++        std::fclose(g_g2cap.f); g_g2cap.f = nullptr; g_g2cap.state = 3;
++        std::fprintf(stderr, "[dos-g2cap] done, %u frames\n", g_g2cap.frames);
++    }
++}
++
+ void submit_line(int y) {
++    g2cap_line(y);
+     if (!g_pool) {
+         latch_line(y, g_latch_job);
+         render_line_job(g_latch_job, g_inline_scratch);
+@@ -2776,6 +3006,7 @@ void prepare_direct_frame() {
+ 
+ void nds_gpu2d_start_frame(){
+     drain_pool(NDS_GPU2D_FENCE_FRAME);
++    g2cap_frame_start();
+     // The frontend presents g_front after this boundary, while rasterization
+     // has already advanced to the next back buffer. Preserve the completed
+     // frame's host-only presentation decision and descriptor before updating
+@@ -2823,6 +3054,7 @@ void nds_gpu2d_start_frame(){
+ void nds_gpu2d_finish_frame(){
+     drain_pool(NDS_GPU2D_FENCE_FRAME);
+     g_front ^= 1;
++    g2cap_frame_done();
+ }
+ void nds_gpu2d_vblank(){
+     const unsigned back=g_front^1;
 diff --git a/runner/src/gpu3d.cpp b/runner/src/gpu3d.cpp
 index c19e914..2d75ee9 100644
 --- a/runner/src/gpu3d.cpp
@@ -723,7 +874,7 @@ index c19e914..2d75ee9 100644
      g_nds.GPU.GPU3D.VCount215(g_nds.GPU);
  #endif
 diff --git a/runner/src/io.cpp b/runner/src/io.cpp
-index 23ff278..d1dd4d9 100644
+index 23ff278..b237005 100644
 --- a/runner/src/io.cpp
 +++ b/runner/src/io.cpp
 @@ -1,6 +1,9 @@
@@ -778,7 +929,50 @@ index 23ff278..d1dd4d9 100644
  // IR-cartridge SPI front end (melonDS CartRetailIR::SPIWrite). Byte 0 of a
  // transfer is the IR command and answers 0; 0x00 passes the remainder through
  // to the retail backup chip with positions shifted by one; 0x08 answers the
-@@ -2830,8 +2859,9 @@ void nds_tick_rtc(unsigned long long system_cycles) {
+@@ -2374,7 +2403,42 @@ void nds_set_touch(uint16_t x, uint16_t y, bool down) {
+     g_keyinput &= ~(1u << 22);
+ }
+ 
++// dos-mister: scripted input for benchmark captures.
++//   DOS_INPUT_SCRIPT="frame=mask,..."  masks in hex, active-low like KEYINPUT
++//   (bits 0-9 KEYINPUT, 10-11 X/Y), e.g. "0=FEF,120=FDF" holds Right from
++//   frame 0 and Left from 120. Frames count from the first frame after start.
++// While a script is set it replaces the host's keys.
++namespace {
++struct DosInputScript { bool checked = false, on = false; uint64_t frame = 0;
++                        std::vector<std::pair<uint64_t, uint32_t>> steps; };
++DosInputScript g_dos_input;
++bool dos_input_mask(uint32_t* mask) {
++    if (!g_dos_input.checked) {
++        g_dos_input.checked = true;
++        if (const char* s = std::getenv("DOS_INPUT_SCRIPT")) {
++            while (*s) {
++                char* end = nullptr;
++                const uint64_t f = std::strtoull(s, &end, 10);
++                if (!end || *end != '=') break;
++                const uint32_t m = static_cast<uint32_t>(std::strtoul(end + 1, &end, 16));
++                g_dos_input.steps.emplace_back(f, m);
++                s = *end == ',' ? end + 1 : end;
++                if (!*end) break;
++            }
++            g_dos_input.on = !g_dos_input.steps.empty();
++            std::fprintf(stderr, "[dos-input] %zu steps\n", g_dos_input.steps.size());
++        }
++    }
++    if (!g_dos_input.on) return false;
++    uint32_t m = 0xFFFu;
++    for (const auto& st : g_dos_input.steps) if (st.first <= g_dos_input.frame) m = st.second;
++    *mask = m;
++    return true;
++}
++} // namespace
++
+ void nds_set_key_mask(uint32_t mask) {
++    dos_input_mask(&mask);
+     const uint32_t key_lo = mask & 0x03FFu;
+     const uint32_t key_hi = (mask >> 10) & 0x3u;
+     const uint32_t oldkey = g_keyinput;
+@@ -2830,8 +2894,9 @@ void nds_tick_rtc(unsigned long long system_cycles) {
      // Deriving the due ordinal preserves its fractional phase exactly.
      constexpr uint64_t numerator = 33513982u;
      constexpr uint64_t denominator = 32768u;
@@ -790,7 +984,7 @@ index 23ff278..d1dd4d9 100644
      while (g_rtc_processed_ticks < due) {
          ++g_rtc_processed_ticks;
          ++g_rtc_clock_count;
-@@ -3498,24 +3528,25 @@ void nds_tick_display(unsigned long long cyc) {
+@@ -3498,29 +3563,31 @@ void nds_tick_display(unsigned long long cyc) {
      static const unsigned long long HBLANK_START = 1584;
      auto hblank_index = [](unsigned long long c) -> unsigned long long {
          return c < HBLANK_START ? 0ull
@@ -823,7 +1017,13 @@ index 23ff278..d1dd4d9 100644
          if (physical_line == 0u) {
              // melonDS GPU::StartFrame: an aborted 3D frame restarts its
              // renderer before scanline 0 of the new frame.
-@@ -3603,9 +3634,11 @@ void nds_tick_timers(int cpu, unsigned long long cpu_cycles) {
+             nds_title_patches_start_frame();
+             nds_gpu2d_start_frame();
++            if (uint32_t m; dos_input_mask(&m)) { ++g_dos_input.frame; nds_set_key_mask(m); }
+             nds_gpu3d_start_frame();
+             g_vcount = 0;
+         } else if (g_next_vcount_valid) {
+@@ -3603,9 +3670,11 @@ void nds_tick_timers(int cpu, unsigned long long cpu_cycles) {
                  ticks = carry;
              } else {
                  T.accum += delta;
@@ -838,7 +1038,7 @@ index 23ff278..d1dd4d9 100644
              }
              carry = 0;
              if (ticks == 0) continue;
-@@ -3614,8 +3647,13 @@ void nds_tick_timers(int cpu, unsigned long long cpu_cycles) {
+@@ -3614,8 +3683,13 @@ void nds_tick_timers(int cpu, unsigned long long cpu_cycles) {
              ticks -= span;                                     // first overflow consumed
              uint32_t reload_span = 0x10000u - T.reload;
              if (reload_span == 0) reload_span = 0x10000u;

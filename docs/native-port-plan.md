@@ -1,0 +1,108 @@
+# Native port: build shape and milestones
+
+Written 2026-12-20. Follows `docs/native-port-handoff.md` (next step 1, "settle the build shape").
+
+## How NitroSDK-PC is built (checked in `~/dos-mister/src/nitrosdk-pc`, commit 2b9e51f)
+- **Host** (`host/`, one binary for every game): window, input, audio, timing, ROM reader. It also holds a CPU model of
+  the DS hardware state: `gpu2d.c` (per-scanline 2D engines), `gpu3d*.c` (geometry engine plus renderers), `dma.c`,
+  `divider.c`, `timer.c`, `vram.c`, `lcd.c`.
+- **Game module** (a `.so` the host loads): the game's decompiled C **plus the game's own decompiled SDK code**,
+  built with `nitrosdk_pc_add_game_module()` (`cmake/NitroSDKPCModule.cmake`). Every hardware register access goes
+  through `HW_REG(type, addr)` into the host's model.
+- **SDK layer** (`sdk/`, ~8,000 lines): replaces only the parts of the SDK that can't run natively. Where it defines a
+  function, its version wins over the game's; any SDK function still missing becomes a stub that stops the game when
+  called. It covers OS (startup, IRQ, context, time), MI DMA/memory, FS overlays, CARD, PXI, SVC, FX matrices, the
+  GX FIFO, and the whole ARM7 side (`sdk/nitro/arm7`: sound driver, channels, sequencer, RTC, touch, power).
+- **No NitroSystem.** There is no G3D (`.nsbmd`), no NNS SND, no G2D. The Pokémon games carry NitroSystem as part of
+  their own decompiled source.
+- Overlays are native code that stays loaded; each overlay's data is restored on load (`NITROSDK_PC_OVERLAY`
+  source property). DoS's 39 overlays fit this model.
+- `C_LIBRARY` option provides a C library for games that linked CodeWarrior's MSL prebuilt. DoS will use it.
+
+## Consequences for DoS
+1. **Everything in the ROM's ARM9 code gets decompiled, except what `sdk/` replaces.** That includes DoS's
+   NitroSystem (G3D for the 7 `.nsbmd` boss models, NNS SND for the `.sdat`). The ARM7 needs nothing: NitroSDK-PC
+   already runs the stock sound driver natively.
+2. **The 60 fps work belongs in the host, not in the game code.** The game writes registers, VRAM and OAM exactly as
+   on the DS. A Pinedra 2D backend can read that same state in place of `gpu2d.c`'s scanline renderer. Game code is
+   left alone. The exception is the sprite quads (0x02004280): sending them straight to GL is a change to game code.
+3. **SDK version.** DoS uses NitroSDK 2.0 (`0x02007532`); the Pokémon decomps that NitroSDK-PC was built around use
+   later versions. Expect small mismatches in the SDK layer's signatures and struct layouts. Check them as each module
+   is linked.
+4. **Host port to armhf:** SDL3 input (already cross-built in `~/dos-mister/src/armhf-prefix`), `/dev/MrAudio`,
+   Pinedra GL in place of the Vulkan/GL renderer, and the existing `port/gl3d` backend. 32-bit pointers match the A9.
+
+## Separating SDK code from game code (handoff step 2)
+- `dsd sig` can make signatures from a named ELF (`dsd sig new-elf`) and apply them (`dsd sig apply`). Today it knows
+  only `FS_LoadOverlay` and `FS_UnloadOverlay`.
+- No named NitroSDK 2.0 binary is available. Candidate sources for names:
+  - pret decomps (pokediamond, pokeheartgold): NitroSDK and NitroSystem partly as C and partly as `.s`. The `.s`
+    files assemble with GNU `as` into named ELFs that `dsd sig new-elf` could read. Functions whose code didn't
+    change between SDK versions would then match.
+  - By hand: work outward from the 220 hardware-touching functions and the two named FS functions along the call
+    graph, using the SDK's public API as the reference.
+- Result wanted: a list of each main-module function as **SDK (replaced by `sdk/`)**, **SDK (decompile)**,
+  **NitroSystem (decompile)** or **game**.
+
+## Milestones
+| # | Milestone | Done when |
+|---|---|---|
+| M1 | SDK/NNS/game split of all 5,759 functions | `decomp/config` symbols named by library; count of functions left to decompile |
+| M2 | Host builds and runs on the MiSTer with a test module | Test module draws through Pinedra, reads input, plays sound |
+| M3 | 2D-on-Pinedra prototype (biggest risk) | One room's BG layers + OBJ drawn by the GPU; ms/frame measured on the MiSTer against ≤3 ms |
+| M4 | DoS module boots: main loop, SDK init, file system, first overlays | Reaches the Konami logo; checked against the recomp |
+| M5 | Title screen and menus | Frame hashes match the recomp |
+| M6 | One room playable (the `room` savestate's scene) | Profiled on the MiSTer: the 16.7 ms check |
+| M7 | Rest of the game: overlays, bosses (G3D), modes | Full playthrough |
+
+M2 and M3 don't depend on the decompilation, so they can run alongside M1. M3 is still measured with the recomp,
+as the handoff suggests.
+
+## M3: 2D on Pinedra (2026-12-20)
+
+**What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
+right then left, `DOS_INPUT_SCRIPT="0=FEF,120=FDF"`):
+- Engine A (game screen): mode 0. BG0 is the 3D layer, BG1 a 256×256 4bpp text layer (HUD, prio 0), BG2 a 512×256
+  4bpp text layer (prio 2), 121 OBJs (plain, 4bpp, 8×8 to 64×32, 2D mapping). Blend effect 1 with no first targets:
+  only the semi-transparent OBJs blend (EVA 6, EVB 16).
+- Engine B (status screen): two 256×256 4bpp text layers, 126 OBJs.
+- In 240 frames: no change to any 2D register, BG VRAM, OBJ VRAM or palette; OAM changes in 27 frames. No windows,
+  affine or bitmap BGs, mosaic, or mid-frame register changes. **The street, the buildings and the characters are
+  all drawn by the 3D engine.** The 2D engines only show static HUD and status layers, which the CPU model redraws
+  60 times a second (~25 ms a frame).
+
+**The GPU path** (`port/gl2d/gpu2d_gl.c`): BG text layers are cached RGBA textures, decoded again only when their
+VRAM, palette or registers change. OBJs come from a sprite atlas cache. Layers are drawn back to front by priority.
+The 3D is drawn into the same framebuffer at BG0's place: `gpu3d_gl.c` composite mode clears only depth and doesn't
+swap. Alpha blending and master brightness are done; the rest is listed at the top of the file.
+
+**Replay benchmark** (`tools/g2replay`): replays the 2D capture and the 3D capture of the same run
+(`scripts/wsl/g2_capture.sh`) together, as the native port will draw.
+- PC (Mesa llvmpipe): engine B 99.75% of pixels within 8/255 per channel of the recomp's CPU 2D (the rest is 5-bit
+  vs 6-bit colour expansion); engine A 91.3% (includes the known 3D differences). Frames match visually.
+- PC timing on this thread: 2D 0.56 ms a frame on average, 3D issue 0.87 ms, geometry intake 0.40 ms.
+- MiSTer: `scripts/docker/package_g2replay.sh` → `dist/dos-g2replay`, `run_g2replay.sh`. The MiSTer build is
+  linked at 0x20000000 (`-no-pie -Wl,--image-base`): loaded low as a PIE, its ~30 MB of static arrays covered the
+  DS's ITCM address (0x01FF8000) that NitroSDK-PC maps. The native port's host needs the same.
+
+**MiSTer result** (core 0.5.83, 240 frames, ms per frame on our thread, `g2replay-20261220-090940.log`):
+
+| Run | 2D | 3D render issue | 3D geometry intake | swap | whole frame avg (max) |
+|---|---|---|---|---|---|
+| 2D + 3D, scale 1 | **0.39** | 2.69 | 8.62 | 0.42 | **12.11** (117, first frame) |
+| 2D + 3D, scale 2 | 0.38 | 2.84 | 8.58 | 0.23 | 12.03 (67) |
+| 2D + 3D, every layer decoded each frame | 9.48 | 2.85 | 8.69 | 0.28 | 21.30 (64) |
+| 2D only, scale 1 | 0.44 | — | — | 5.39 | 5.82 (98) |
+
+- **The 2D risk is retired for this scene: 0.39 ms against ~25 ms (CPU model) + ~4 ms (compositing) before.** Scale 2
+  costs nothing more.
+- Drawing the whole frame (2D + 3D, with the geometry engine) takes 12.1 ms, under the 16.7 ms frame, leaving ~4.6 ms
+  for game code (est. 0.5–2 ms) and sound (est. 1–3 ms). Tight; the margin comes from the geometry intake.
+- The largest piece is now NitroSDK-PC's geometry engine model (8.6 ms). Target ≤3 ms by sending the sprite quads
+  (0x02004280, ~530 per frame) straight to GL.
+- Decoding a whole layer costs ~2.4 ms (decode + upload; 4 layers 9.5 ms). A room that streams new tiles into its
+  maps while scrolling needs a per-tile update (`glTexSubImage2D` of only the changed 8×8 tiles), not a full decode.
+  This scene never needs it.
+- 2D alone: the swap waits ~5.4 ms, the driver and GPU's time for the frame on core 2. It overlaps our thread's work
+  (with 3D, the swap is 0.4 ms).
+- The first frame's spike (decoding every layer and sprite, ~15 ms) happens again at each room or screen change.
