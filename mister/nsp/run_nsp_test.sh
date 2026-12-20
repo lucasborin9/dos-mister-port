@@ -23,7 +23,9 @@ sleep 8
 
 echo "== test module, $SECS s" | tee -a "$LOG"
 cd "$HERE"
-env LD_LIBRARY_PATH="$HERE/lib" DOS_MISTER_PINEDRA=1 PND_HUD="${PND_HUD:-1}" PND_WAKE_KB=16 \
+# The host keeps its settings and console file under XDG folders; /root/.local is read-only on the MiSTer
+mkdir -p "$HERE/config" "$HERE/state"
+env LD_LIBRARY_PATH="$HERE/lib" XDG_CONFIG_HOME="$HERE/config" XDG_STATE_HOME="$HERE/state" DOS_MISTER_PINEDRA=1 PND_HUD="${PND_HUD:-1}" PND_WAKE_KB=16 \
   DOS_SCREENS="${DOS_SCREENS:-stacked}" NITROSDK_PC_EXIT_FRAME=$((SECS * 60)) \
   "$HERE/nitrosdk-pc" "$HERE/test_module.so" "$HERE/test.nds" > "$HERE/last-run.txt" 2>&1
 echo "exit code $?" >> "$HERE/last-run.txt"
