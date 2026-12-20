@@ -88,6 +88,22 @@ this, the libraries' one is the suffix that game code (the overlays) calls least
 - **About 4,750 functions are game code to decompile** (5,759 − 993 library functions in main − up to 21 in ITCM),
   against ~5,500 in the handoff's estimate. The ~1,000 library functions are to be named (M1b), not decompiled.
 
+### M1b: naming the library functions (in progress)
+- **Only the library functions that game code references need names.** ntrtwl's libraries replace DoS's as a
+  whole, so calls inside the libraries take care of themselves. Game code (main's game block, the overlays and
+  ITCM's game part) calls or takes the address of **248 library functions**: about 188 SDK, 57 NitroSystem and 2
+  BIOS calls.
+- ITCM: 0x01FF8000–0x01FFDF94 (15 functions) is game code placed in fast memory (called by game code, calls it);
+  0x01FFE0B0 onward (6 functions) is SDK, called only by the SDK.
+- No published NitroSDK signatures were found (searched 2026-12-20: Ghidra FID, IDA FLIRT, ds-decomp). The recomp
+  framework doesn't name SDK functions either.
+- `tools/decomp/libnames.py` matches structure: hardware registers named (header inline functions expanded into
+  their callers), call order aligned from matched pairs. First result: 59 of 1,014 named, 22 of the 248. The ones
+  resting on registers look right (GX_Init, G3X_Init, G3X_Reset, the VRAMCNT setters, PM_GoSleepMode); the ones on a
+  single call vote need checking.
+- Next: finish the 248 semi-manually, starting from the matcher's candidates and the SDK's public API, and check
+  each one against the source's behaviour. The recomp stays the behaviour oracle once the module links.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
