@@ -1,0 +1,113 @@
+// dos-mister: stand-ins for the DS BIOS calls and the CPU cache operations that DoS's ARM code makes, which a Linux
+// program can't (a BIOS call's SWI is a system call there, and CP15 is privileged). The game's BIOS stubs and cache
+// functions are patched to these (tools/dos_module/extra_patches.txt); the BIOS calls that NitroSDK-PC's SDK layer
+// already has (SVC_CpuSet and the like) go straight to it. Behaviour as GBATEK describes the BIOS.
+
+#include "dos_module.h"
+
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned int u32;
+typedef int s32;
+typedef unsigned long long u64;
+
+void OS_Halt(void);
+
+// DTCM's last words hold the interrupt check flags that the SDK's IRQ handling sets and IntrWait waits on
+#define INTR_CHECK (*(volatile u32 *)0x027c3ff8u)
+
+// IntrWait(discard, mask): waits until one of the interrupts in mask has happened since (or, with discard 0, before)
+void dos_bios_intr_wait(u32 discard, u32 mask) {
+    if (discard) {
+        INTR_CHECK &= ~mask;
+    }
+    while (!(INTR_CHECK & mask)) {
+        OS_Halt();
+    }
+    INTR_CHECK &= ~mask;
+}
+
+void dos_bios_vblank_intr_wait(void) {
+    dos_bios_intr_wait(1, 1);
+}
+
+void dos_bios_halt(void) {
+    OS_Halt();
+}
+
+// Div(numerator, denominator): the quotient in r0 and the remainder in r1, as a 64-bit result returns them
+u64 dos_bios_div(s32 num, s32 den) {
+    if (den == 0) {
+        return 0;
+    }
+    s32 q = num / den, r = num % den;
+    return (u64)(u32)q | (u64)(u32)r << 32;
+}
+
+s32 dos_bios_mod(s32 num, s32 den) {
+    return den == 0 ? 0 : num % den;
+}
+
+u32 dos_bios_is_debugger(void) {
+    return 0;
+}
+
+void dos_bios_soft_reset(void) {
+    pc_host->reset(0);
+}
+
+// RLUnCompReadNormalWrite8bit(src, dst): run-length data with a 4-byte header (size in bits 8..31)
+void dos_bios_rl_uncomp8(const void *src, void *dst) {
+    const u8 *s = src;
+    u8 *d = dst;
+    u32 size = (s[1] | s[2] << 8 | s[3] << 16);
+    s += 4;
+    while (size > 0) {
+        u8 flag = *s++;
+        u32 n;
+        if (flag & 0x80) {
+            n = (flag & 0x7f) + 3;
+            u8 v = *s++;
+            for (u32 i = 0; i < n && size > 0; i++, size--) {
+                *d++ = v;
+            }
+        } else {
+            n = (flag & 0x7f) + 1;
+            for (u32 i = 0; i < n && size > 0; i++, size--) {
+                *d++ = *s++;
+            }
+        }
+    }
+}
+
+// The BIOS calls DoS has that read through callbacks or Huffman-code, not seen used yet: they stop, naming themselves
+void dos_bios_unused_lz_callback(void) {
+    pc_host->unimplemented("BIOS LZ77UnCompReadByCallbackWrite16bit");
+}
+
+void dos_bios_unused_rl_callback(void) {
+    pc_host->unimplemented("BIOS RLUnCompReadByCallbackWrite16bit");
+}
+
+void dos_bios_unused_huff(void) {
+    pc_host->unimplemented("BIOS HuffUnCompReadByCallback");
+}
+
+// The cache: the host's DMA and display read memory directly, so only the instruction cache matters, for code
+// written to memory (overlays). DoS invalidates it after loading code, and flushes the data cache before, so both clear
+// the instruction cache over the range
+void dos_ic_invalidate_range(void *start, u32 size) {
+    dos_clear_code_cache((u32)(PcAddress)start, (u32)(PcAddress)start + size);
+}
+
+void dos_dc_flush_range(void *start, u32 size) {
+    dos_clear_code_cache((u32)(PcAddress)start, (u32)(PcAddress)start + size);
+}
+
+void dos_ic_invalidate_all(void) {
+    dos_clear_code_cache(0x01ff8000u, 0x02000000u);
+    dos_clear_code_cache(0x02000000u, 0x02400000u);
+}
+
+void dos_cache_nothing(void) {
+}

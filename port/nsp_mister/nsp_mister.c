@@ -8,9 +8,29 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <sys/mman.h>
 
 #define DS_W 256
 #define DS_H 192
+
+// The DoS module's jump page (port/dos_module/dos_boot.c, docs/native-port-plan.md M4): just below ITCM, free in the
+// DS's map and within one ARM or Thumb-2 branch of all of main RAM and ITCM, where the game's patched functions jump
+// on to the module's C. Mapped before anything else, as the module has no system calls of its own.
+#define DOS_JUMP_PAGE 0x01ff0000u
+#define DOS_JUMP_PAGE_SIZE 0x8000u
+
+__attribute__((constructor)) static void MapJumpPage(void) {
+    void *want = (void *)(uintptr_t)DOS_JUMP_PAGE;
+    void *got = mmap(want, DOS_JUMP_PAGE_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (got != want) {
+        fprintf(stderr, "dos-mister: mapping the jump page at %p failed\n", want);
+        if (got != MAP_FAILED) {
+            munmap(got, DOS_JUMP_PAGE_SIZE);
+        }
+    }
+}
 
 bool dos_nsp_mister_active(void) {
     return dos_mister_present_active();

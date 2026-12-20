@@ -133,6 +133,7 @@
 # OS_reset.c
 0x02061304 OS_Terminate              # disables interrupts, halts forever
 0x02061318 OSi_CommonCallback        # PXI reset command 0x10, else OS_Terminate
+0x02063858 PXI_InitFifo              # IPCSYNC handshake with the ARM7, FIFO CNT 0xC408, 32 callbacks cleared (M4: 0x02063220, named by size alone, takes 3 args)
 # OS_thread.c (thread list linked at +0x68, priority at +0x70)
 0x0205f130 OSi_IdleThreadProc        # enables interrupts, halts in a loop; OS_InitThread's idle thread
 0x0205f144 OS_SetSwitchThreadCallback  # swaps the callback in the thread info

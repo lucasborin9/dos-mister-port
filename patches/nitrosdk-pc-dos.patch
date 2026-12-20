@@ -1,3 +1,43 @@
+diff --git a/host/crash.c b/host/crash.c
+index 5523ea7..cfdfc4a 100644
+--- a/host/crash.c
++++ b/host/crash.c
+@@ -141,6 +141,14 @@ static void Report(int signal, siginfo_t *info, void *context) {
+ #endif
+     fprintf(stderr, "Crashed with signal %d (%s) at address %p. Backtrace, as object+offset:\n", signal,
+             strsignal(signal), info->si_addr);
++#if defined(__arm__)
++    // dos-mister: the game's own ARM code runs at its DS addresses, which the backtrace cannot name
++    {
++        const mcontext_t *m = &((const ucontext_t *)context)->uc_mcontext;
++        fprintf(stderr, "  pc %08lx lr %08lx sp %08lx cpsr %08lx r0 %08lx r1 %08lx r2 %08lx r3 %08lx\n", m->arm_pc,
++                m->arm_lr, m->arm_sp, m->arm_cpsr, m->arm_r0, m->arm_r1, m->arm_r2, m->arm_r3);
++    }
++#endif
+     PrintBacktrace();
+     pc_lcd_report(stderr);
+     _exit(128 + signal);
+@@ -150,13 +158,19 @@ static void Report(int signal, siginfo_t *info, void *context) {
+ // crash: the backtrace shows where the main thread, which runs the game, was when it was stopped
+ static void Stop(int signal, siginfo_t *info, void *context) {
+     (void)info;
+-    (void)context;
+     if (!pthread_equal(pthread_self(), sMainThread)) {
+         pthread_kill(sMainThread, signal);
+         return;
+     }
+     fprintf(stderr, "Stopped on request (signal %d, %s). Where the game was, as object+offset:\n", signal,
+             strsignal(signal));
++#if defined(__arm__)
++    {
++        const mcontext_t *m = &((const ucontext_t *)context)->uc_mcontext;
++        fprintf(stderr, "  pc %08lx lr %08lx sp %08lx cpsr %08lx r0 %08lx r1 %08lx r2 %08lx r3 %08lx\n", m->arm_pc,
++                m->arm_lr, m->arm_sp, m->arm_cpsr, m->arm_r0, m->arm_r1, m->arm_r2, m->arm_r3);
++    }
++#endif
+     PrintBacktrace();
+     pc_lcd_report(stderr);
+     _exit(128 + signal);
 diff --git a/host/gpu3d.c b/host/gpu3d.c
 index a4eb51e..8e10468 100644
 --- a/host/gpu3d.c
@@ -417,6 +457,25 @@ index 9be6c75..c9d3492 100644
  }
  
  static void SoftwareRender(const Gpu3dPolygonList *list) {
+diff --git a/host/memmap.c b/host/memmap.c
+index 406f6a4..31083a9 100644
+--- a/host/memmap.c
++++ b/host/memmap.c
+@@ -46,7 +46,13 @@ static uintptr_t sDtcm;
+ 
+ static bool Map(const char *name, uintptr_t address, size_t size, int flags, int fd) {
+     void *want = (void *)address;
+-    void *got = mmap(want, size, PROT_READ | PROT_WRITE, flags, fd, 0);
++#if defined(DOS_MISTER)
++    // dos-mister: the game's own ARM code runs in place from main RAM, ITCM and DTCM (docs/native-port-plan.md, M4)
++    int prot = PROT_READ | PROT_WRITE | PROT_EXEC;
++#else
++    int prot = PROT_READ | PROT_WRITE;
++#endif
++    void *got = mmap(want, size, prot, flags, fd, 0);
+     if (got == MAP_FAILED) {
+         SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "Mapping %s at %p failed: %s", name, want, strerror(errno));
+         return false;
 diff --git a/host/sound.c b/host/sound.c
 index cbf81bb..5b37a5d 100644
 --- a/host/sound.c

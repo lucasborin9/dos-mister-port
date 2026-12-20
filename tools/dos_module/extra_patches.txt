@@ -1,0 +1,34 @@
+# Game functions patched to a C function of another name (tools/dos_module/gen_glue.py): the game's name, or its
+# address as 0x... where the decomp hasn't named it, then the module's function (port/dos_module or NitroSDK-PC's SDK
+# layer). One pair a line; '#' starts a comment. These win over a same-name patch.
+
+# The BIOS stubs (Thumb, 4-6 bytes, a SWI each): to the SDK layer's SVC_ functions or port/dos_module/dos_bios.c
+WaitByLoop                          SVC_WaitByLoop
+CpuSet                              SVC_CpuSet
+CpuFastSet                          SVC_CpuSetFast
+Sqrt                                SVC_Sqrt
+GetCRC16                            SVC_GetCRC16
+BitUnPack                           SVC_UnpackBits
+LZ77UnCompReadNormalWrite8bit       MI_UncompressLZ8
+RLUnCompReadNormalWrite8bit         dos_bios_rl_uncomp8
+LZ77UnCompReadByCallbackWrite16bit  dos_bios_unused_lz_callback
+RLUnCompReadByCallbackWrite16bit    dos_bios_unused_rl_callback
+HuffUnCompReadByCallback            dos_bios_unused_huff
+VBlankIntrWait                      dos_bios_vblank_intr_wait
+IntrWait                            dos_bios_intr_wait
+Halt                                dos_bios_halt
+Div                                 dos_bios_div
+Mod                                 dos_bios_mod
+IsDebugger                          dos_bios_is_debugger
+SoftReset                           dos_bios_soft_reset
+
+# The cache (CP15): the instruction cache cleared where code may have been written; the rest has nothing to do
+IC_InvalidateRange                  dos_ic_invalidate_range
+DC_FlushRange                       dos_dc_flush_range
+DC_StoreAll                         dos_cache_nothing
+DC_FlushAll                         dos_cache_nothing
+DC_InvalidateRange                  dos_cache_nothing
+DC_StoreRange                       dos_cache_nothing
+DC_WaitWriteBufferEmpty             dos_cache_nothing
+
+# Found by running (crash reports name the address); unnamed in the decomp so far
