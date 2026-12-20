@@ -1,0 +1,1005 @@
+diff --git a/runner/CMakeLists.txt b/runner/CMakeLists.txt
+index 9d1ddc4..7426725 100644
+--- a/runner/CMakeLists.txt
++++ b/runner/CMakeLists.txt
+@@ -1172,6 +1172,14 @@ if(NDS_ENABLE_COMPUTE_RENDERER)
+     endif()
+ endif()
+ target_link_libraries(nds_runner PRIVATE nds_banks nds_support nds_armv4t slirp)
++# dos-mister: the MiSTer presenter (the Pinedra GPU), from the port's own sources
++if(DOS_MISTER_PORT_DIR)
++    target_sources(nds_runner PRIVATE ${DOS_MISTER_PORT_DIR}/port/mister/mister_present.c
++        ${DOS_MISTER_PORT_DIR}/port/mister/mister_3d.c)
++    target_include_directories(nds_runner PRIVATE ${DOS_MISTER_PORT_DIR}/port/mister)
++    target_compile_definitions(nds_runner PRIVATE DOS_MISTER_PRESENT=1)
++    target_link_libraries(nds_runner PRIVATE ${CMAKE_DL_LIBS})
++endif()
+ if(RETAIL_BIOS_BANK_SOURCES)
+     target_compile_definitions(nds_runner PRIVATE NDS_HAVE_RETAIL_BIOS_BANKS=1)
+ endif()
+diff --git a/runner/src/bus.cpp b/runner/src/bus.cpp
+index 6c3e12d..e9a6e5e 100644
+--- a/runner/src/bus.cpp
++++ b/runner/src/bus.cpp
+@@ -1004,9 +1004,14 @@ extern "C" uint8_t bus_read_u8_slow(uint32_t addr) {
+     return v;
+ }
+ 
++// dos-mister: optional observer of 32-bit slow-path writes (I/O ports), used
++// to verify native replacements write exactly what the recompiled code writes.
++extern "C" { void (*g_dos_bus_write_trace)(uint32_t addr, uint32_t val) = nullptr; }
++
+ extern "C" void bus_write_u32_slow(uint32_t addr, uint32_t val) {
+     NdsEmuBusRegion emu_bus(addr);
+     ring_push(1, 4, addr, val);
++    if (g_dos_bus_write_trace) g_dos_bus_write_trace(addr, val);
+     if (uint8_t* p = resolve(addr, 4)) {
+         if (addr + 4u > 0x027E0000u && addr < 0x027E0040u) {
+             uint32_t old_value;
+diff --git a/runner/src/coverage_manifest.cpp b/runner/src/coverage_manifest.cpp
+index 6b7a333..d720982 100644
+--- a/runner/src/coverage_manifest.cpp
++++ b/runner/src/coverage_manifest.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ // coverage_manifest.cpp — see coverage_manifest.h. beads-yjp.28.
+ 
+ #include "coverage_manifest.h"
+@@ -537,6 +538,11 @@ void coverage_capture_exec_page(int cpu, uint32_t base, uint32_t pc) {
+ 
+ void coverage_note_generation_entry(int cpu, uint32_t pc, bool thumb,
+                                     uint8_t kind, uint32_t caller) {
++#if defined(DOS_MISTER_PRESENT)
++    // dos-mister: coverage recording is diagnostics only (manifest/debug server); off unless DOS_COVERAGE=1
++    static const bool dos_coverage_on = [] { const char* v = std::getenv("DOS_COVERAGE"); return v && *v == '1'; }();
++    if (!dos_coverage_on) return;
++#endif
+     const int index = cpu & 1;
+     const uint32_t aligned_pc = pc & (thumb ? ~1u : ~3u);
+     const uint32_t base = aligned_pc & ~0xFFFu;
+diff --git a/runner/src/dispatch_timing.h b/runner/src/dispatch_timing.h
+index 19ee7e9..c679365 100644
+--- a/runner/src/dispatch_timing.h
++++ b/runner/src/dispatch_timing.h
+@@ -187,6 +187,27 @@ inline void nds_dispatch_tag(NdsDispatchClass cls) {
+     g_nds_dispatch_pending_class = cls;
+ }
+ 
++// dos-mister: the MiSTer build has no use for the sampled dispatch timers and
++// on the Cortex-A9 they cost a measurable share of every dispatch (counters,
++// tick reads, a double conversion that forces VFP saves in the dispatcher's
++// frame). There both timers are empty and NdsDispatchCacheRegion::open() is
++// constant false, so the dispatcher skips its outcome bookkeeping too.
++#if defined(DOS_MISTER_PRESENT)
++#define NDS_DISPATCH_TIMING_COMPILED_OUT 1
++class NdsDispatchRegion {
++  public:
++    explicit NdsDispatchRegion(int) {
++        g_nds_dispatch_pending_class = NDS_DISPATCH_CLASS_GENERIC;
++    }
++    void close() {}
++};
++class NdsDispatchCacheRegion {
++  public:
++    explicit NdsDispatchCacheRegion(int) {}
++    static constexpr bool open() { return false; }
++    void close_as(NdsDispatchCachePath) {}
++};
++#else
+ // RAII timer for one exclusive dispatch-machinery region. close() ends the
+ // region early (before guest code runs); the destructor is a backstop for
+ // any path that returns without closing.
+@@ -268,3 +289,4 @@ class NdsDispatchCacheRegion {
+     bool open_ = false;
+     uint64_t start_ = 0;
+ };
++#endif  // DOS_MISTER_PRESENT
+diff --git a/runner/src/dos_mod_registry.cpp b/runner/src/dos_mod_registry.cpp
+index 8c759e9..9672be1 100644
+--- a/runner/src/dos_mod_registry.cpp
++++ b/runner/src/dos_mod_registry.cpp
+@@ -61,15 +61,12 @@ struct JsonVal {
+     double n = 0.0;
+     std::string s;
+     std::vector<JsonVal> arr;
+-    std::vector<std::pair<std::string, JsonVal>> obj;
++    // Not std::pair: libstdc++ 15 pair's constrained constructors need JsonVal
++    // complete while JsonVal is still being defined (fails with GCC 15 headers).
++    struct KV;
++    std::vector<KV> obj;
+ 
+-    const JsonVal* field(const char* key) const {
+-        if (type != Type::Object) return nullptr;
+-        for (const auto& kv : obj) {
+-            if (kv.first == key) return &kv.second;
+-        }
+-        return nullptr;
+-    }
++    const JsonVal* field(const char* key) const;
+     std::string str_or(const char* key, const std::string& def = "") const {
+         const JsonVal* v = field(key);
+         return (v && v->type == Type::String) ? v->s : def;
+@@ -89,6 +86,20 @@ struct JsonVal {
+     }
+ };
+ 
++struct JsonVal::KV {
++    KV(std::string k, JsonVal v) : first(std::move(k)), second(std::move(v)) {}
++    std::string first;
++    JsonVal second;
++};
++
++const JsonVal* JsonVal::field(const char* key) const {
++    if (type != Type::Object) return nullptr;
++    for (const auto& kv : obj) {
++        if (kv.first == key) return &kv.second;
++    }
++    return nullptr;
++}
++
+ class MiniJsonParser {
+ public:
+     explicit MiniJsonParser(std::string src) : src_(std::move(src)) {}
+diff --git a/runner/src/fast_div.h b/runner/src/fast_div.h
+new file mode 100644
+index 0000000..15d7003
+--- /dev/null
++++ b/runner/src/fast_div.h
+@@ -0,0 +1,56 @@
++// dos-mister: exact unsigned 64-bit division by a compile-time constant.
++//
++// 32-bit ARM (the MiSTer's Cortex-A9) has no divide instruction, so a 64-bit
++// `x / D` becomes a call to the slow __udivmoddi4 even when D is a constant.
++// Here it becomes a multiply-high by a precomputed reciprocal and a shift:
++// floor(x / D) == mulhi64(x, M) >> S with S = floor(log2 D) and
++// M = ceil(2^(64+S) / D), exact for every x < 2^63 (centuries of DS cycles).
++// 64-bit hosts keep the plain division (their hardware divide is fast).
++#pragma once
++#include <cstdint>
++
++namespace nds_fast_div {
++
++constexpr unsigned floor_log2(uint64_t d) {
++    unsigned s = 0;
++    while (d >>= 1) ++s;
++    return s;
++}
++
++// ceil(2^(64+s) / d) by long division; d < 2^32 keeps the remainder in range.
++constexpr uint64_t magic(uint64_t d, unsigned s) {
++    uint64_t rem = 0, q = 0;
++    for (int bit = 64 + static_cast<int>(s); bit >= 0; --bit) {
++        rem = (rem << 1) | (bit == 64 + static_cast<int>(s) ? 1u : 0u);
++        q <<= 1;
++        if (rem >= d) { rem -= d; q |= 1u; }
++    }
++    return q + (rem ? 1u : 0u);
++}
++
++inline uint64_t mulhi64(uint64_t a, uint64_t b) {
++    const uint64_t a_lo = static_cast<uint32_t>(a), a_hi = a >> 32;
++    const uint64_t b_lo = static_cast<uint32_t>(b), b_hi = b >> 32;
++    const uint64_t p0 = a_lo * b_lo, p1 = a_lo * b_hi;
++    const uint64_t p2 = a_hi * b_lo, p3 = a_hi * b_hi;
++    const uint64_t mid = (p0 >> 32) + static_cast<uint32_t>(p1) + static_cast<uint32_t>(p2);
++    return p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
++}
++
++template <uint64_t D>
++inline uint64_t udiv(uint64_t x) {
++    static_assert(D > 1 && D < (1ull << 32) && (D & (D - 1)) != 0,
++                  "use a shift for powers of two; divisor must fit 32 bits");
++#if UINTPTR_MAX > 0xFFFFFFFFu
++    return x / D;
++#else
++    constexpr unsigned S = floor_log2(D);
++    constexpr uint64_t M = magic(D, S);
++    return mulhi64(x, M) >> S;
++#endif
++}
++
++template <uint64_t D>
++inline uint64_t umod(uint64_t x) { return x - udiv<D>(x) * D; }
++
++}  // namespace nds_fast_div
+diff --git a/runner/src/frontend.cpp b/runner/src/frontend.cpp
+index 8eff0cc..5f9db26 100644
+--- a/runner/src/frontend.cpp
++++ b/runner/src/frontend.cpp
+@@ -1,3 +1,7 @@
++#if defined(DOS_MISTER_PRESENT)
++#include "mister_present.h"
++#endif
++#include <csignal>
+ #include "frontend.h"
+ #include "host_profile.h"
+ #include "frontend_window_size.h"
+@@ -1093,6 +1097,18 @@ uint32_t drain_audio(const NdsAudioDevice& device, AudioQueue& queue,
+                      bool custom_music_enabled = false,
+                      uint8_t custom_music_volume = 100,
+                      DosPitchPreservingAudioSync* sync60 = nullptr) {
++#if defined(DOS_MISTER_PRESENT)
++    if (!owned_pcm && dos_mister_audio_active()) {
++        std::array<int16_t, 2048> mister_samples{};
++        for (uint32_t n; (n = nds_spu_read_output(mister_samples.data(), 1024)) != 0;) {
++            if (audio_dsp)
++                audio_dsp->process(mister_samples.data(), n, audio_mode, audio_enabled,
++                                   audio_volume, audio_fx_pct);
++            dos_mister_audio_write(mister_samples.data(), n);
++        }
++        return 0;
++    }
++#endif
+     if (!device) return 0;
+     std::array<int16_t, 2048> samples{};
+     std::vector<int16_t> synced_samples;
+@@ -3438,6 +3454,10 @@ struct OwnedPresentationFrame {
+ };
+ #endif
+ 
++#if defined(DOS_MISTER_PRESENT)
++#include "mister_present.h"
++#endif
++
+ PresentationTicks present_screens(FrontendPresentation& presentation,
+                                   const NdsFrontendOptions& options,
+                                   const uint32_t* top_pixels,
+@@ -3457,6 +3477,13 @@ PresentationTicks present_screens(FrontendPresentation& presentation,
+                                   ,DosImGuiMenuContext* imgui_ctx = nullptr
+                                   ) {
+     PresentationTicks ticks{};
++#if defined(DOS_MISTER_PRESENT)
++    // dos-mister: on the MiSTer the two screens go to the Pinedra GPU (port/mister/mister_present.c)
++    if (dos_mister_present_active()) {
++        ticks.ok = dos_mister_present(top_pixels, top_width, bottom_pixels, bottom_width);
++        return ticks;
++    }
++#endif
+ #if defined(NDS_HAVE_COMPUTE_RENDERER)
+     const auto* survivors=owned?owned->survivors:
+         nds_survivor_host_enabled()?nds_gpu2d_survivor_current():nullptr;
+@@ -5274,7 +5301,22 @@ int nds_run_interactive_frontend(const NdsFrontendOptions& initial_options) {
+                 nds_set_touch(0, 0, false);
+             }
+         }
++        return result.success;
+     };
++    // dos-mister: load a savestate slot on the first frame (benchmarks and
++    // tests start from a pinned gameplay scene instead of the boot sequence).
++    unsigned startup_state_slot = 0u;
++    if (const char* slot_env = std::getenv("NDS_STARTUP_STATE_SLOT"))
++        startup_state_slot = static_cast<unsigned>(std::strtoul(slot_env, nullptr, 10));
++    // dos-mister test hook: NDS_SAVE_STATE_AT="frame:slot" saves a state headlessly.
++    uint64_t save_state_at_frame = 0;
++    unsigned save_state_at_slot = 0u;
++    if (const char* at_env = std::getenv("NDS_SAVE_STATE_AT")) {
++        char* colon = nullptr;
++        save_state_at_frame = std::strtoull(at_env, &colon, 10);
++        if (colon && *colon == ':')
++            save_state_at_slot = static_cast<unsigned>(std::strtoul(colon + 1, nullptr, 10));
++    }
+ 
+ #if defined(NDS_HAVE_COMPUTE_RENDERER)
+     // Captured producer data must outlive the handoff's exception-path drain.
+@@ -5330,6 +5372,29 @@ int nds_run_interactive_frontend(const NdsFrontendOptions& initial_options) {
+     bool audio_review_paused = false;
+     while (running) {
+         finish_pending_save(false);
++        if (startup_state_slot != 0u) {
++            NdsSavestateSlotCommand startup_command{};
++            startup_command.slot = startup_state_slot;
++            startup_command.action = NdsSavestateSlotAction::Load;
++            startup_state_slot = 0u;
++            if (!execute_savestate_command(startup_command)) {
++                std::fprintf(stderr, "[dos-mister] startup state load failed\n");
++                running = false;
++                break;
++            }
++            std::fprintf(stderr, "[dos-mister] startup state loaded at frame %llu\n",
++                         static_cast<unsigned long long>(shown_frames));
++            // Restart the LD_PRELOAD sampling profiler so boot is not counted.
++            if (std::getenv("PCPROF_OUT")) std::raise(SIGUSR2);
++        }
++        if (save_state_at_slot != 0u && shown_frames == save_state_at_frame) {
++            NdsSavestateSlotCommand save_command{};
++            save_command.slot = save_state_at_slot;
++            save_command.action = NdsSavestateSlotAction::Save;
++            save_state_at_slot = 0u;
++            execute_savestate_command(save_command);
++            finish_pending_save(true);
++        }
+         const uint64_t latency_loop = latency_trace ? SDL_GetPerformanceCounter() : 0;
+         const uint64_t latency_cycles_loop = latency_trace ? nds_frontend_latency::cycles() : 0;
+         const uint32_t latency_queue_begin = latency_trace ? audio_queue_count(audio, audio_queue) : 0;
+diff --git a/runner/src/gpu2d.cpp b/runner/src/gpu2d.cpp
+index 1f7fc68..464d4e5 100644
+--- a/runner/src/gpu2d.cpp
++++ b/runner/src/gpu2d.cpp
+@@ -1,4 +1,7 @@
+ #include "gpu2d.h"
++#if defined(DOS_MISTER_PRESENT)
++#include "mister_present.h"
++#endif
+ #include "host_profile.h"
+ #include "gpu2d_window.h"
+ 
+@@ -182,6 +185,9 @@ int g_adaptive_hud_center_width = 64;
+ // column is sampled (-1 = the live scroll). See NdsGpu2dHudGap.
+ NdsGpu2dHudGap g_adaptive_hud_gap{};
+ int g_front = 0;
++#if defined(DOS_MISTER_PRESENT)
++extern "C" unsigned dos_gpu2d_front_index(void) { return static_cast<unsigned>(g_front); }
++#endif
+ bool g_survivors_enabled = false;
+ std::array<nds_survivors::Frame,2> g_survivors;
+ std::array<bool,2> g_survivor_collecting{};
+@@ -1300,6 +1306,82 @@ void compose_line6(int engine, int y, const Unit& u, const uint8_t* palette,
+     }
+ }
+ 
++#if defined(DOS_MISTER_PRESENT)
++// dos-mister: engine A's line in two halves around the 3D layer, for the GPU to put the 3D polygons between. under:
++// what the DS would show if the 3D layer were transparent here; over: what lies in front of the 3D layer (alpha 0
++// where nothing does, or the blend weight of a pixel that blends with what is behind it). Before master brightness.
++static inline uint32_t dos_argb(uint32_t c6, uint32_t a8) {
++    return (to_rgb32(c6) & 0x00FFFFFFu) | (a8 << 24);
++}
++void dos_compose_split_line(int engine, int y, const Unit& u, const uint8_t* palette,
++                            const uint8_t* oam, const NdsVramRendererView& vram,
++                            uint32_t* under, uint32_t* over, LineScratch& sc) {
++    std::array<Pixel,256>& obj = sc.obj;
++    std::array<uint8_t,256>& obj_window = sc.obj_window;
++    render_obj_line(u, engine, y, obj.data(), 256, oam, palette, vram,
++                    obj_window.data());
++    const uint16_t backdrop15 = view16(palette, 0);
++    const Pixel backdrop{rgb6(backdrop15), 0x20u, 0, 4, 5, true};
++    std::array<BgLine, 4>& bg_lines = sc.bg_lines;
++    size_t bg_count = 0;
++    int active_bgs[4];
++    const uint8_t active_mask = bg_active_mask(u, true);
++    for (int bg = 0; bg < 4; ++bg)
++        if (active_mask & (1u << bg)) active_bgs[bg_count++] = bg;
++    for (size_t i = 0; i < bg_count; ++i)
++        decode_bg_line(u, engine, active_bgs[i], y, palette, vram, bg_lines[i]);
++    const Pixel p3{0, 0x01u, 0, static_cast<uint8_t>(u.bgcnt[0] & 3u), 1, true, 31};
++    auto ahead = [](const Pixel& a, const Pixel& b) {
++        return a.priority < b.priority ||
++               (a.priority == b.priority && a.order < b.order);
++    };
++    const uint32_t effect = (u.bldcnt >> 6) & 3u;
++    const NdsGpu2dWindowState window_state{u.dispcnt, u.win};
++    for (int x = 0; x < 256; ++x) {
++        const uint8_t window_mask = nds_gpu2d_window_mask(
++            window_state, static_cast<uint8_t>(x), static_cast<uint8_t>(y),
++            obj_window[x] != 0u);
++        Pixel top = backdrop, below = backdrop;
++        auto push = [&](const Pixel& p) {
++            if (ahead(p, top)) { below = top; top = p; }
++            else if (ahead(p, below)) { below = p; }
++        };
++        for (size_t i = 0; i < bg_count; ++i) {
++            const uint16_t c = bg_lines[i].color[x];
++            if (!(c & 0x8000u) || !(window_mask & (1u << active_bgs[i])))
++                continue;
++            const BgLine& l = bg_lines[i];
++            push(Pixel{rgb6(static_cast<uint16_t>(c & 0x7FFFu)),
++                       l.target, 0, l.prio, l.order, true});
++        }
++        if (obj[x].valid && (window_mask & 0x10u)) push(obj[x]);
++        const bool effects = (window_mask & 0x20u) != 0u;
++        const uint32_t plain = compose(u, top, below, effects);
++        if (!(window_mask & 0x01u) || (ahead(top, p3) && ahead(below, p3))) {
++            // No 3D here, or both of the pixels that count lie in front of it
++            under[x] = over[x] = dos_argb(plain, 255u);
++        } else if (ahead(top, p3)) {
++            // One 2D pixel in front of the 3D layer: it blends with what is behind it, or covers it
++            const bool semi = top.alpha && (u.bldcnt & 0x100u);
++            const bool alpha_effect = effects && effect == 1u &&
++                                      (u.bldcnt & top.target) && (u.bldcnt & 0x100u);
++            if (semi || alpha_effect) {
++                uint32_t eva = semi ? (top.alpha == 0xFFu ? u.eva : top.alpha) : u.eva;
++                if (eva > 16u) eva = 16u;
++                over[x] = dos_argb(top.color, (eva * 255u + 8u) / 16u);
++                under[x] = dos_argb(below.color, 255u);
++            } else {
++                under[x] = over[x] = dos_argb(plain, 255u);
++            }
++        } else {
++            // The 3D layer in front of every 2D pixel here
++            under[x] = dos_argb(plain, 255u);
++            over[x] = 0u;
++        }
++    }
++}
++#endif
++
+ // DISPCAPCNT capture (engine A), mirroring melonDS SoftRenderer::DoCapture:
+ // writes 15-bit+alpha pixels into the physical destination bank (gated on
+ // its LCDC mapping), blending source A (composite or 3D-only line, in the
+@@ -1537,6 +1619,12 @@ void render_engine_line(LineJob& job, int engine, LineScratch& sc) {
+     const int y = job.y;
+     Frame& fb = g_fb[job.buffer][job.screen[engine]];
+     uint32_t* const dst = fb.data() + y * 256;
++#if defined(DOS_MISTER_PRESENT)
++    DosMisterSplit* const dos_split =
++        (engine == 0 && dos_mister_3d_active())
++            ? dos_mister_split(static_cast<int>(job.buffer)) : nullptr;
++    if (dos_split) dos_split->valid[y] = 0;
++#endif
+     const uint8_t* const palette = job.palette[engine];
+     const uint8_t* const oam = job.oam[engine];
+     if (line_forceblank(job, engine)) {
+@@ -1549,6 +1637,21 @@ void render_engine_line(LineJob& job, int engine, LineScratch& sc) {
+     const uint32_t capw = engine == 0 ? job.capw : 0u;
+     const bool cap = engine == 0 && job.cap;
+     const bool bg0_3d = engine == 0 && job.bg0_3d;
++#if defined(DOS_MISTER_PRESENT)
++    if (dos_split && bg0_3d && mode == 1u && !cap) {
++        uint32_t* const under = dos_split->under + y * 256;
++        uint32_t* const over = dos_split->over + y * 256;
++        dos_compose_split_line(engine, y, u, palette, oam, vram, under, over, sc);
++        dos_split->screen = static_cast<uint8_t>(job.screen[0]);
++        dos_split->bright[y] = u.master_bright;
++        const uint32_t fx = (u.bldcnt >> 6) & 3u;
++        dos_split->fade3d = static_cast<uint16_t>(
++            ((u.bldcnt & 0x01u) && (fx == 2u || fx == 3u)) ? (fx << 8) | (u.evy & 31u) : 0u);
++        dos_split->valid[y] = 1;
++        std::memcpy(dst, under, 256 * sizeof(uint32_t));
++        return;
++    }
++#endif
+     if(engine==0&&job.survivors&&(g_survivors[job.buffer].row(y)[nds_survivors::Flags]&nds_survivors::Needs3D)) {
+         render_survivor_line(job,sc);return;
+     }
+diff --git a/runner/src/gpu3d.cpp b/runner/src/gpu3d.cpp
+index c19e914..2d75ee9 100644
+--- a/runner/src/gpu3d.cpp
++++ b/runner/src/gpu3d.cpp
+@@ -5,6 +5,9 @@
+ // slots). The vendored translation units are unmodified melonDS 1.0rc.
+ 
+ #include "gpu3d.h"
++#if defined(DOS_MISTER_PRESENT)
++#include "mister_present.h"
++#endif
+ #include "host_profile.h"
+ #include "cpu_render_handoff.h"
+ 
+@@ -56,6 +59,7 @@ using NdsAcceleratedRenderer = melonDS::ComputeRenderer;
+ #include "melonds_compute/CpuSurvivorHost.h"
+ #endif
+ 
++
+ namespace {
+ 
+ melonDS::NDS g_nds;
+@@ -546,6 +550,7 @@ void NDS::GXFIFOStall() { nds_gxfifo_set_stall(true); }
+ 
+ void NDS::GXFIFOUnstall() { nds_gxfifo_set_stall(false); }
+ 
++
+ // ── melonDS::GPU flat-VRAM coherence ────────────────────────────────────
+ // The runner has no per-write dirty tracking on the texture slots, so the
+ // coherence pass refreshes the whole flat view from the live VRAM mapping
+@@ -557,9 +562,26 @@ bool GPU::MakeVRAMFlat_TextureCoherent(
+     const uint64_t gen = nds_vram_texture_generation();
+     if (gen == g_texture_flat_gen) return false;
+     g_texture_flat_gen = gen;
++    bool changed = false;
++#if defined(DOS_MISTER_PRESENT)
++    // dos-mister: compared slot by slot against the banks in place (no 512 KiB gather first)
++    static u8 scratch[0x20000];
++    for (unsigned slot = 0; slot < 4; ++slot) {
++        const u8* bytes = nds_vram_texture_slot_bytes(slot, scratch);
++        for (size_t within = 0; within < 0x20000u; within += VRAMDirtyGranularity) {
++            const size_t offset = slot * 0x20000u + within;
++            if (std::memcmp(bytes + within, VRAMFlat_Texture + offset,
++                            VRAMDirtyGranularity) == 0)
++                continue;
++            dirty[static_cast<u32>(offset / VRAMDirtyGranularity)] = true;
++            std::memcpy(VRAMFlat_Texture + offset, bytes + within,
++                        VRAMDirtyGranularity);
++            changed = true;
++        }
++    }
++#else
+     static u8 fresh[512*1024];
+     nds_vram_copy_texture(fresh);
+-    bool changed = false;
+     for (size_t offset = 0; offset < sizeof fresh;
+          offset += VRAMDirtyGranularity) {
+         if (std::memcmp(fresh + offset, VRAMFlat_Texture + offset,
+@@ -570,6 +592,7 @@ bool GPU::MakeVRAMFlat_TextureCoherent(
+                     VRAMDirtyGranularity);
+         changed = true;
+     }
++#endif
+ #if defined(NDS_CAPTURE_VIEW_REUSE)
+     if (changed) ++TextureViewVersion;
+ #endif
+@@ -1297,7 +1320,95 @@ uint32_t nds_gpu3d_read(uint32_t addr, uint32_t width) {
+     }
+ }
+ 
++// dos-mister: GX capture for the 3D renderer replay benchmark.
++//   DOS_GX_CAPTURE=<file>  DOS_GX_CAPTURE_FRAMES=<n, default 120>
++// Records every 3D register and FIFO write (CPU and DMA), the render state at
++// the start, texture/palette memory (changed 4 KiB chunks) before each render,
++// and the frame the melonDS renderer drew. The file holds game data from the
++// user's ROM: keep it local, never in the repository.
++namespace {
++enum : uint8_t { GXCAP_REG = 1, GXCAP_FIFO = 2, GXCAP_VBLANK = 3, GXCAP_RENDER = 4,
++                 GXCAP_CHUNK = 5, GXCAP_REF = 6, GXCAP_INIT = 7 };
++constexpr uint32_t kGxcapChunk = 4096u;
++struct GxCapture {
++    FILE* f = nullptr;
++    int state = 0;          // 0 unchecked, 1 off, 2 armed, 3 recording, 4 done
++    unsigned frames = 0, limit = 120;
++    bool first = true;
++    uint8_t tex[512 * 1024], pal[128 * 1024], fresh[512 * 1024];
++};
++GxCapture g_gxcap;
++void gxcap_put(const void* p, size_t n) { std::fwrite(p, 1, n, g_gxcap.f); }
++template <class T> void gxcap_val(T v) { gxcap_put(&v, sizeof v); }
++bool gxcap_armed() {
++    if (g_gxcap.state == 0) {
++        g_gxcap.state = 1;
++        if (const char* path = std::getenv("DOS_GX_CAPTURE")) {
++            g_gxcap.f = std::fopen(path, "wb");
++            if (g_gxcap.f) {
++                if (const char* n = std::getenv("DOS_GX_CAPTURE_FRAMES")) g_gxcap.limit = std::strtoul(n, nullptr, 10);
++                gxcap_put("DOSGX1\0\0", 8);
++                g_gxcap.state = 2;
++                std::fprintf(stderr, "[dos-gxcap] recording %u frames to %s\n", g_gxcap.limit, path);
++            }
++        }
++    }
++    return g_gxcap.state >= 2 && g_gxcap.state <= 3;
++}
++inline bool gxcap_recording() { return g_gxcap.state == 3; }
++void gxcap_reg(uint32_t addr, uint32_t value, uint32_t width) {
++    if (!gxcap_recording()) return;
++    gxcap_val<uint8_t>(GXCAP_REG); gxcap_val(addr); gxcap_val(value); gxcap_val<uint8_t>(width);
++}
++void gxcap_fifo(const uint32_t* words, uint32_t count) {
++    if (!gxcap_recording() || !count) return;
++    gxcap_val<uint8_t>(GXCAP_FIFO); gxcap_val(count); gxcap_put(words, count * 4u);
++}
++void gxcap_chunks(uint8_t which, uint8_t* kept, size_t size, bool all) {
++    for (size_t off = 0; off < size; off += kGxcapChunk) {
++        if (!all && std::memcmp(kept + off, g_gxcap.fresh + off, kGxcapChunk) == 0) continue;
++        std::memcpy(kept + off, g_gxcap.fresh + off, kGxcapChunk);
++        gxcap_val<uint8_t>(GXCAP_CHUNK); gxcap_val(which); gxcap_val<uint32_t>(off);
++        gxcap_put(kept + off, kGxcapChunk);
++    }
++}
++void gxcap_vblank() {
++    if (!gxcap_armed()) return;
++    if (g_gxcap.state == 2) {
++        const auto& g = g_nds.GPU.GPU3D;
++        gxcap_val<uint8_t>(GXCAP_INIT);
++        gxcap_val<uint32_t>(g.DispCnt); gxcap_val<uint8_t>(g.AlphaRef);
++        gxcap_put(g.ToonTable, sizeof g.ToonTable); gxcap_put(g.EdgeTable, sizeof g.EdgeTable);
++        gxcap_val<uint32_t>(g.FogColor); gxcap_val<uint32_t>(g.FogOffset);
++        gxcap_put(g.FogDensityTable, sizeof g.FogDensityTable);
++        gxcap_val<uint32_t>(g.ClearAttr1); gxcap_val<uint32_t>(g.ClearAttr2);
++        g_gxcap.state = 3;
++    }
++    gxcap_val<uint8_t>(GXCAP_VBLANK);
++}
++void gxcap_render_begin() {
++    if (!gxcap_recording()) return;
++    nds_vram_copy_texture(g_gxcap.fresh);
++    gxcap_chunks(0, g_gxcap.tex, sizeof g_gxcap.tex, g_gxcap.first);
++    nds_vram_copy_texpal(g_gxcap.fresh);
++    gxcap_chunks(1, g_gxcap.pal, sizeof g_gxcap.pal, g_gxcap.first);
++    g_gxcap.first = false;
++    gxcap_val<uint8_t>(GXCAP_RENDER);
++}
++void gxcap_render_done() {
++    if (!gxcap_recording()) return;
++    gxcap_val<uint8_t>(GXCAP_REF);
++    const uint32_t skip = (g_nds.GPU.GPU3D.GetRenderWidth() - 256u) / 2u;
++    for (int y = 0; y < 192; ++y) gxcap_put(g_nds.GPU.GPU3D.GetLine(y) + skip, 256u * 4u);
++    if (++g_gxcap.frames >= g_gxcap.limit) {
++        std::fclose(g_gxcap.f); g_gxcap.f = nullptr; g_gxcap.state = 4;
++        std::fprintf(stderr, "[dos-gxcap] done: %u frames\n", g_gxcap.frames);
++    }
++}
++} // namespace
++
+ void nds_gpu3d_write(uint32_t addr, uint32_t value, uint32_t width) {
++    gxcap_reg(addr, value, width);
+     if (addr == 0x04000440u && width == 4u && value == 0u)
+         nds_title_patches_projection_begin();
+ #if defined(NDS_NATIVE_3D)
+@@ -1350,6 +1461,7 @@ uint32_t nds_gpu3d_command_batch(uint32_t source, uint32_t words,
+         const uint8_t* data = g_busf_main.data + (source & g_busf_main.mask) + offset * 4u;
+         // DMA ingress consumes one complete host job, with no FIFO request
+         // quotas, command-cycle debt or repeated geometry-engine runs.
++        gxcap_fifo(reinterpret_cast<const uint32_t*>(data), count);
+         g_native_3d.Job(std::span<const uint32_t>(reinterpret_cast<const uint32_t*>(data), count));
+         NdsEmuScope region(NDS_EMU_GEOM);
+         g_native_3d.Flush(); native_3d_irq();
+@@ -1505,6 +1617,7 @@ void nds_gpu3d_vcount144() {
+ }
+ 
+ void nds_gpu3d_vblank() {
++    gxcap_vblank();
+ #if defined(NDS_HAVE_COMPUTE_RENDERER)
+     // Pair the just-completed CPU rows with the image they observed, before
+     // geometry swap and VCount215 can render the next 3D image over it.
+@@ -1519,17 +1632,67 @@ void nds_gpu3d_vblank() {
+ #endif
+ }
+ 
++#if defined(DOS_MISTER_PRESENT)
++// dos-mister: the frame's polygon list (and the texture memory it uses) to port/mister/mister_3d.c
++static void dos_mister_3d_capture() {
++    auto& gpu = g_nds.GPU;
++    auto& g = gpu.GPU3D;
++    auto texDirty = gpu.VRAMDirty_Texture.DeriveState(gpu.VRAMMap_Texture, gpu);
++    auto palDirty = gpu.VRAMDirty_TexPal.DeriveState(gpu.VRAMMap_TexPal, gpu);
++    gpu.MakeVRAMFlat_TextureCoherent(texDirty);
++    gpu.MakeVRAMFlat_TexPalCoherent(palDirty);
++    dos_mister_3d_begin(static_cast<int>(dos_gpu2d_front_index()), g.RenderDispCnt,
++                        g.RenderAlphaRef, g.RenderClearAttr1, g.RenderClearAttr2,
++                        g.RenderToonTable, gpu.VRAMFlat_Texture, gpu.VRAMFlat_TexPal);
++    DosMister3dPolygon out{};
++    for (uint32_t i = 0; i < g.RenderNumPolygons; ++i) {
++        const melonDS::Polygon* p = g.RenderPolygonRAM[i];
++        if (!p) continue;
++        out.attr = p->Attr;
++        out.texParam = p->TexParam;
++        out.palette = p->TexPalette;
++        out.translucent = p->Translucent;
++        out.count = p->NumVertices < 10 ? static_cast<int>(p->NumVertices) : 10;
++        for (int k = 0; k < out.count; ++k) {
++            const melonDS::Vertex* v = p->Vertices[k];
++            DosMister3dVertex& o = out.v[k];
++            o.x = static_cast<float>(v->HiresPosition[0]) * (1.0f / 16.0f);
++            o.y = static_cast<float>(v->HiresPosition[1]) * (1.0f / 16.0f);
++            o.z = static_cast<float>(p->FinalZ[k] & 0xFFFFFF) * (1.0f / 16777216.0f);
++            o.w = static_cast<float>(p->FinalW[k]);
++            o.s = static_cast<float>(v->TexCoords[0]) * (1.0f / 16.0f);
++            o.t = static_cast<float>(v->TexCoords[1]) * (1.0f / 16.0f);
++            for (int c = 0; c < 3; ++c) {
++                const int32_t col = v->Color[c] >> 12;
++                (&o.r)[c] = static_cast<uint8_t>(col < 0 ? 0 : col > 31 ? 31 : col);
++            }
++        }
++        dos_mister_3d_polygon(&out);
++    }
++    dos_mister_3d_end();
++}
++#endif
++
+ void nds_gpu3d_vcount215() {
+     if (nds_cpu_render_on_worker()) {
+         nds_cpu_render_main([] { nds_gpu3d_vcount215(); }); return;
+     }
++#if defined(DOS_MISTER_PRESENT)
++    if (dos_mister_3d_active()) {
++        if (!g_nds.GPU.GPU3D.AbortFrame) dos_mister_3d_capture();
++        return;
++    }
++#endif
+     // See nds_gpu3d_vcount144. The compute submit/sync/map buckets in
+     // NdsGpu3dProfile are a breakdown of this region, not an addend to it.
+     NdsEmuScope emu_region(NDS_EMU_GPU3D_FRAME);
+     if (!profiling()) {
+ #if defined(NDS_NATIVE_3D)
+-        if (!g_nds.GPU.GPU3D.AbortFrame)
++        if (!g_nds.GPU.GPU3D.AbortFrame) {
++            gxcap_render_begin();
+             g_nds.GPU.GPU3D.GetCurrentRenderer().RenderFrame(g_nds.GPU);
++            gxcap_render_done();
++        }
+ #else
+         g_nds.GPU.GPU3D.VCount215(g_nds.GPU);
+ #endif
+@@ -1546,8 +1709,11 @@ void nds_gpu3d_vcount215() {
+     }
+     const auto start = ProfileClock::now();
+ #if defined(NDS_NATIVE_3D)
+-    if (!g_nds.GPU.GPU3D.AbortFrame)
++    if (!g_nds.GPU.GPU3D.AbortFrame) {
++        gxcap_render_begin();
+         g_nds.GPU.GPU3D.GetCurrentRenderer().RenderFrame(g_nds.GPU);
++        gxcap_render_done();
++    }
+ #else
+     g_nds.GPU.GPU3D.VCount215(g_nds.GPU);
+ #endif
+diff --git a/runner/src/io.cpp b/runner/src/io.cpp
+index 23ff278..d1dd4d9 100644
+--- a/runner/src/io.cpp
++++ b/runner/src/io.cpp
+@@ -1,6 +1,9 @@
+ // io.cpp — see io.h. Register map per GBATEK ("DS I/O Maps"); clean-room.
+ 
++#include <chrono>
++#include <cstdlib>
+ #include "io.h"
++#include "fast_div.h"
+ #include "wifi.h"
+ 
+ #include <algorithm>
+@@ -1705,14 +1708,40 @@ int active() { return (g_nds_active == NDS_ARM9) ? 0 : 1; }
+ 
+ // The AUXSPI backup-chip protocol itself lives in cart_backup.cpp so it can be
+ // pinned by cart_backup_test; this only adds the write-through to disk.
++#if defined(DOS_MISTER_PRESENT)
++static std::chrono::steady_clock::time_point g_dos_save_last_write;
++#endif
+ uint8_t cart_sram_spi_write(uint8_t val, uint32_t pos, bool last) {
+     const uint8_t result =
+         nds_cart_backup_spi_write(g_cart_backup, val, pos, last);
+-    if (last && g_cart_backup.dirty && !g_cart_save_path.empty())
++    if (last && g_cart_backup.dirty && !g_cart_save_path.empty()) {
++#if defined(DOS_MISTER_PRESENT)
++        // dos-mister: the SD card gets the save once the game has stopped writing it for a while
++        // (dos_io_save_tick, once a frame), and at exit
++        static bool exit_hook = false;
++        if (!exit_hook) {
++            exit_hook = true;
++            std::atexit([] { nds_io_flush_cartridge_save(); });
++        }
++        g_dos_save_last_write = std::chrono::steady_clock::now();
++        return result;
++#endif
+         nds_io_flush_cartridge_save();
++    }
+     return result;
+ }
+ 
++#if defined(DOS_MISTER_PRESENT)
++extern "C" void dos_io_save_tick(void) {
++    if (!g_cart_backup.dirty || g_cart_save_path.empty()) return;
++    const char* env = std::getenv("DOS_SAVE_DELAY_MS");
++    const long delay_ms = env && *env ? std::atol(env) : 2000;
++    if (std::chrono::steady_clock::now() - g_dos_save_last_write >=
++        std::chrono::milliseconds(delay_ms))
++        nds_io_flush_cartridge_save();
++}
++#endif
++
+ // IR-cartridge SPI front end (melonDS CartRetailIR::SPIWrite). Byte 0 of a
+ // transfer is the IR command and answers 0; 0x00 passes the remainder through
+ // to the retail backup chip with positions shifted by one; 0x08 answers the
+@@ -2830,8 +2859,9 @@ void nds_tick_rtc(unsigned long long system_cycles) {
+     // Deriving the due ordinal preserves its fractional phase exactly.
+     constexpr uint64_t numerator = 33513982u;
+     constexpr uint64_t denominator = 32768u;
+-    const uint64_t due = (((uint64_t{system_cycles} + 1u) * denominator) - 1u)
+-                         / numerator;
++    static_assert(numerator == 33513982u, "fast_div constant");
++    const uint64_t due = nds_fast_div::udiv<33513982u>(
++        ((uint64_t{system_cycles} + 1u) * denominator) - 1u);
+     while (g_rtc_processed_ticks < due) {
+         ++g_rtc_processed_ticks;
+         ++g_rtc_clock_count;
+@@ -3498,24 +3528,25 @@ void nds_tick_display(unsigned long long cyc) {
+     static const unsigned long long HBLANK_START = 1584;
+     auto hblank_index = [](unsigned long long c) -> unsigned long long {
+         return c < HBLANK_START ? 0ull
+-                                : (c - HBLANK_START) / SCAN + 1ull;
++                                : nds_fast_div::udiv<2130>(c - HBLANK_START) + 1ull;
+     };
+     const unsigned long long previous_hblank = hblank_index(g_display_last);
+     const unsigned long long current_hblank = hblank_index(cyc);
+     for (unsigned long long i = previous_hblank; i < current_hblank; ++i) {
+-        const int line = static_cast<int>(i % LINES);
++        const int line = static_cast<int>(nds_fast_div::umod<263>(i));
+         if (line < 192) nds_gpu2d_render_scanline(line);
+     }
+ 
+-    const unsigned long long previous_scanline = g_display_last / SCAN;
+-    const unsigned long long current_scanline = cyc / SCAN;
+-    const unsigned long long previous_frame = g_display_last / FRAME;
+-    const unsigned long long current_frame = cyc / FRAME;
++    static_assert(SCAN == 2130 && LINES == 263, "fast_div constants");
++    const unsigned long long previous_scanline = nds_fast_div::udiv<2130>(g_display_last);
++    const unsigned long long current_scanline = nds_fast_div::udiv<2130>(cyc);
++    const unsigned long long previous_frame = nds_fast_div::udiv<560190>(g_display_last);
++    const unsigned long long current_frame = nds_fast_div::udiv<560190>(cyc);
+     g_display_last = cyc;
+ 
+     for (unsigned long long i = previous_scanline + 1u;
+          i <= current_scanline; ++i) {
+-        const uint32_t physical_line = static_cast<uint32_t>(i % LINES);
++        const uint32_t physical_line = static_cast<uint32_t>(nds_fast_div::umod<263>(i));
+         if (physical_line == 0u) {
+             // melonDS GPU::StartFrame: an aborted 3D frame restarts its
+             // renderer before scanline 0 of the new frame.
+@@ -3603,9 +3634,11 @@ void nds_tick_timers(int cpu, unsigned long long cpu_cycles) {
+                 ticks = carry;
+             } else {
+                 T.accum += delta;
+-                uint32_t pre = kPrescaler[T.ctrl & 3u];
+-                ticks = T.accum / pre;
+-                T.accum %= pre;
++                // Prescalers are 1/64/256/1024: shift instead of dividing.
++                static const unsigned kPrescalerShift[4] = {0u, 6u, 8u, 10u};
++                const unsigned sh = kPrescalerShift[T.ctrl & 3u];
++                ticks = T.accum >> sh;
++                T.accum &= (1ull << sh) - 1ull;
+             }
+             carry = 0;
+             if (ticks == 0) continue;
+@@ -3614,8 +3647,13 @@ void nds_tick_timers(int cpu, unsigned long long cpu_cycles) {
+             ticks -= span;                                     // first overflow consumed
+             uint32_t reload_span = 0x10000u - T.reload;
+             if (reload_span == 0) reload_span = 0x10000u;
+-            unsigned long long extra = ticks / reload_span;
+-            T.counter = static_cast<uint16_t>(T.reload + (ticks % reload_span));
++            unsigned long long extra = 0;
++            if (ticks < reload_span) {                         // common: no second wrap
++                T.counter = static_cast<uint16_t>(T.reload + ticks);
++            } else {
++                extra = ticks / reload_span;
++                T.counter = static_cast<uint16_t>(T.reload + (ticks % reload_span));
++            }
+             carry = 1 + extra;                                 // overflows this round
+             if (T.ctrl & 0x40u) {
+                 g_counts.timer_ovf += carry;
+diff --git a/runner/src/native_3d.cpp b/runner/src/native_3d.cpp
+index cd4dce4..12c40ba 100644
+--- a/runner/src/native_3d.cpp
++++ b/runner/src/native_3d.cpp
+@@ -77,15 +77,18 @@ struct ClippedPolygon {
+     bool empty() const { return count == 0; }
+     Vertex& operator[](unsigned i) { return vertices[i]; }
+ };
+-ClippedPolygon Clip(std::span<const Vertex> input, uint64_t& identity, bool far_clip) {
++// dos-mister: per-thread scratch instead of two zero-initialised 12-vertex polygons per call (the A9 spent
++// ~1.3 MB of memset/memcpy a frame here); the result stays valid until the next Clip on this thread.
++ClippedPolygon& Clip(std::span<const Vertex> input, uint64_t& identity, bool far_clip) {
++    static thread_local ClippedPolygon first, second;
+     unsigned outside = 0, common = 63;
+     for (const auto& point : input) {
+         unsigned code = 0;
+         for (unsigned plane = 0; plane < 6; ++plane) code |= unsigned(Distance(point, plane) < 0) << plane;
+         outside |= code; common &= code;
+     }
+-    if (common || (!far_clip && (outside & (1u << 5)))) return {};
+-    ClippedPolygon first, second;
++    first.count = 0;
++    if (common || (!far_clip && (outside & (1u << 5)))) return first;
+     auto* points = &first; auto* next = &second;
+     std::copy(input.begin(), input.end(), points->vertices.begin());
+     points->count = static_cast<unsigned>(input.size());
+@@ -98,11 +101,11 @@ ClippedPolygon Clip(std::span<const Vertex> input, uint64_t& identity, bool far_
+         for (const Vertex& current : *points) {
+             const int64_t dcurrent = Distance(current, plane);
+             if ((dprior < 0) != (dcurrent < 0)) {
+-                if (next->count == next->vertices.size()) return {};
++                if (next->count == next->vertices.size()) { first.count = 0; return first; }
+                 (*next)[next->count++] = Intersection(prior, current, dprior, dcurrent, identity++);
+             }
+             if (dcurrent >= 0) {
+-                if (next->count == next->vertices.size()) return {};
++                if (next->count == next->vertices.size()) { first.count = 0; return first; }
+                 (*next)[next->count++] = current;
+             }
+             prior = current; dprior = dcurrent;
+@@ -342,7 +345,7 @@ void Service::Normal(uint32_t p) {
+ }
+ 
+ void Service::SubmitPolygon(std::span<const Vertex> vertices) {
+-    auto points = Clip(vertices, state_.next_identity, (state_.active_attributes & (1u << 12)) != 0);
++    auto& points = Clip(vertices, state_.next_identity, (state_.active_attributes & (1u << 12)) != 0);
+     if (points.size() < 3 || points.size() > 10) { ++statistics_.culled; return; }
+     bool front = true;
+     long double area = 0;
+diff --git a/runner/src/runtime_arm.cpp b/runner/src/runtime_arm.cpp
+index 422e856..593ce1e 100644
+--- a/runner/src/runtime_arm.cpp
++++ b/runner/src/runtime_arm.cpp
+@@ -1788,10 +1788,15 @@ void runtime_dispatch_impl(uint32_t target_pc, NdsLinkSlot* linked) {
+         if (offered && link_enabled() &&
+             link_slot_admit(offered, &link_guard)) {
+             ++g_link_hits[g_nds_active];
+-            live_overlay_note_cached_hit(link_guard ? link_guard->serial : 0u);
++            // live_overlay_note_cached_hit ignores serial 0 (no live shard).
++            if (link_guard && link_guard->serial)
++                live_overlay_note_cached_hit(link_guard->serial);
+             entering_static =
+                 guard_scope.prepare_linked(offered->fn, link_guard);
+         } else {
++#if defined(NDS_DISPATCH_TIMING_COMPILED_OUT)
++            found = lookup_static_cached(c, pc, thumb);
++#else
+             NdsDispatchCacheRegion cache_region(g_nds_active);
+             const NdsDispatchStats& counters =
+                 g_nds_dispatch_stats[g_nds_active];
+@@ -1806,6 +1811,7 @@ void runtime_dispatch_impl(uint32_t target_pc, NdsLinkSlot* linked) {
+                            : NDS_DISPATCH_CACHE_SLOW);
+             ++g_nds_dispatch_timing[g_nds_active].cache_events[cache_path];
+             cache_region.close_as(cache_path);
++#endif
+             // Refill the offered slot from the authoritative resolution.
+             // Only when the slot's own target is the PC actually resolved
+             // here: the tail hand-off can carry a slot whose fall-through
+diff --git a/runner/src/scheduler.cpp b/runner/src/scheduler.cpp
+index f5c9cc6..1e6268b 100644
+--- a/runner/src/scheduler.cpp
++++ b/runner/src/scheduler.cpp
+@@ -1,6 +1,7 @@
+ // scheduler.cpp — see scheduler.h.
+ 
+ #include "scheduler.h"
++#include "fast_div.h"
+ #include "execution_model.h"
+ #include "arm9_native_options.h"
+ 
+@@ -98,7 +99,7 @@ constexpr uint64_t kIterCap        = 64;   // system cycles per outer iteration
+ uint64_t next_scheduled_event_time() {
+     constexpr uint64_t kLine = 2130;
+     constexpr uint64_t kHblankStart = 1584;
+-    const uint64_t line_base = (g_sys_timestamp / kLine) * kLine;
++    const uint64_t line_base = nds_fast_div::udiv<kLine>(g_sys_timestamp) * kLine;
+     const uint64_t pos = g_sys_timestamp - line_base;
+     const uint64_t lcd = (pos < kHblankStart) ? (line_base + kHblankStart)
+                                                : (line_base + kLine);
+@@ -109,7 +110,7 @@ uint64_t next_scheduled_event_time() {
+     // so deadline N is floor(N*33513982/32768), starting at N=1 (1022).
+     constexpr uint64_t kRtcNumerator = 33513982u;
+     constexpr uint64_t kRtcDenominator = 32768u;
+-    uint64_t rtc_n = (g_sys_timestamp * kRtcDenominator) / kRtcNumerator + 1u;
++    uint64_t rtc_n = nds_fast_div::udiv<kRtcNumerator>(g_sys_timestamp * kRtcDenominator) + 1u;
+     uint64_t rtc = (rtc_n * kRtcNumerator) / kRtcDenominator;
+     while (rtc <= g_sys_timestamp) {
+         ++rtc_n;
+diff --git a/runner/src/tier3.cpp b/runner/src/tier3.cpp
+index ced6203..ec6c094 100644
+--- a/runner/src/tier3.cpp
++++ b/runner/src/tier3.cpp
+@@ -51,6 +51,11 @@ std::vector<Tier3CoverageEntry> g_coverage;
+ std::unordered_map<uint64_t, uint32_t> g_coverage_index;
+ 
+ void coverage_note(uint32_t pc, bool thumb, uint8_t kind, uint32_t caller) {
++#if defined(DOS_MISTER_PRESENT)
++    // dos-mister: coverage recording is diagnostics only (manifest/debug server); off unless DOS_COVERAGE=1
++    static const bool dos_coverage_on = [] { const char* v = std::getenv("DOS_COVERAGE"); return v && *v == '1'; }();
++    if (!dos_coverage_on) return;
++#endif
+     // beads-yjp.28: recording is unconditional. This used to be gated behind
+     // g_discover_static_misses, which no shipped launcher passes, so a
+     // player's process kept an empty map for its entire run and their
+diff --git a/runner/src/vram.cpp b/runner/src/vram.cpp
+index 062ef8a..1943355 100644
+--- a/runner/src/vram.cpp
++++ b/runner/src/vram.cpp
+@@ -296,6 +296,19 @@ void nds_vram_copy_texture(uint8_t* dst) {
+     copy_slot_space(dst, g_texture.data(), 4, 0x20000u);
+ }
+ 
++// dos-mister: one texture slot's bytes, in place when a single bank maps it whole (the usual case), else
++// gathered into scratch (0x20000 bytes) -- so the flat-view refresh compares without copying 512 KiB first.
++const uint8_t* nds_vram_texture_slot_bytes(unsigned s, uint8_t* scratch) {
++    s &= 3u;
++    const uint16_t mask = g_texture[s];
++    const uint32_t base = s * 0x20000u;
++    if (!mask) { std::memset(scratch, 0, 0x20000u); return scratch; }
++    if (const uint8_t* direct = direct_chunk(mask, base)) return direct;
++    for (uint32_t off = 0; off < 0x20000u; off += 4u)
++        store(scratch + off, mapped_read(mask, base + off, 4), 4);
++    return scratch;
++}
++
+ void nds_vram_copy_texpal(uint8_t* dst) {
+     copy_slot_space(dst, g_texpal.data(), 8, 0x4000u);
+ }
+diff --git a/runner/src/vram.h b/runner/src/vram.h
+index ab89698..c2d64b5 100644
+--- a/runner/src/vram.h
++++ b/runner/src/vram.h
+@@ -72,6 +72,7 @@ const NdsVramRendererView* nds_vram_renderer_view(int engine);
+ // space (4 x 128 KiB) / texture-palette-slot space (8 x 16 KiB) into the
+ // caller's buffer. Unmapped slots read as zero.
+ void nds_vram_copy_texture(uint8_t* dst);   // 512 KiB
++const uint8_t* nds_vram_texture_slot_bytes(unsigned s, uint8_t* scratch); // dos-mister: one 128 KiB slot, in place or gathered
+ void nds_vram_copy_texpal(uint8_t* dst);    // 128 KiB
+ 
+ // Display-capture unit access (engine A DISPCAPCNT). Capture reads/writes

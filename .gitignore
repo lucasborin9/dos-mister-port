@@ -1,0 +1,25 @@
+# Never commit game data
+*.nds
+*.sav
+Roms/
+
+# Build output
+build/
+generated/
+dist/
+*.o
+*.rbf
+*.nss
+
+# Decompilation workspace: only decomp/config (addresses, names) is ours to commit
+decomp/extracted/
+decomp/build/
+decomp/*.log
+
+# Local test output and caches
+__pycache__/
+*.pyc
+profile-live-*.log
+pcprof-live-*.txt
+# Duplicate of patches/dos_no_required_touch_screen_v1.1.ips
+/dos_no_required_touch_screen_v1.1.ips

@@ -1,0 +1,419 @@
+diff --git a/host/gpu3d.c b/host/gpu3d.c
+index a4eb51e..8e10468 100644
+--- a/host/gpu3d.c
++++ b/host/gpu3d.c
+@@ -173,7 +173,11 @@ void pc_gpu3d_init(void) {
+     InitParamCounts();
+     ResetEngine();
+     pc_gpu3d_interp_init();
+-    sRenderer = pc_video_gpu() ? pc_gpu3d_gpu_init() : NULL;
++    // dos-mister: NITROSDK_PC_RENDERER=gl draws on a fixed-function OpenGL GPU (Pinedra on the MiSTer)
++    const char *dosRenderer = SDL_getenv("NITROSDK_PC_RENDERER");
++    sRenderer = dosRenderer && SDL_strcmp(dosRenderer, "gl") == 0 ? pc_gpu3d_gl_init()
++                : pc_video_gpu()                                  ? pc_gpu3d_gpu_init()
++                                                                  : NULL;
+     if (sRenderer == NULL) {
+         pc_video_gpu_failed();
+         sRenderer = pc_gpu3d_software_init();
+diff --git a/host/gpu3d_internal.h b/host/gpu3d_internal.h
+index 9c86e5c..c0f6804 100644
+--- a/host/gpu3d_internal.h
++++ b/host/gpu3d_internal.h
+@@ -135,6 +135,8 @@ void pc_gpu3d_interp_cut(bool swapPending);
+ const Gpu3dRenderer *pc_gpu3d_software_init(void);
+ // NULL where the GPU cannot render
+ const Gpu3dRenderer *pc_gpu3d_gpu_init(void);
++// dos-mister: the fixed-function OpenGL renderer (port/gl3d/gpu3d_gl.c), NULL where no GL context opens
++const Gpu3dRenderer *pc_gpu3d_gl_init(void);
+ // The GPU's frame that finish waited for: premultiplied at its scale, and at the DS's size with its 5-bit alpha over
+ // 31, and its width in the DS's pixels. A wide frame's DS-sized picture is its middle 256 columns. False when there is
+ // none
+diff --git a/host/gpu3d_render.c b/host/gpu3d_render.c
+index 9be6c75..c9d3492 100644
+--- a/host/gpu3d_render.c
++++ b/host/gpu3d_render.c
+@@ -69,6 +69,8 @@ typedef struct Pixel {
+ } Pixel;
+ 
+ static Pixel sFrame[HEIGHT][WIDTH];
++// dos-mister: the rows the polygons are drawn into now, one strip of the frame at a time (Render)
++static int sRowMin = 0, sRowMax = HEIGHT - 1;
+ static uint32_t sOutput[HEIGHT][WIDTH];
+ // Copies of what the rendering reads, taken when it begins, so that it can run on its own thread while the game goes
+ // on to its next frame, as the DS's rendering engine runs beside its processors
+@@ -389,16 +391,10 @@ static bool Passes(const Gpu3dPolygon *polygon, Pixel *pixel, float depth) {
+     return passes;
+ }
+ 
+-// A polygon's pixel that Passes let through
+-static void Plot(const Gpu3dPolygon *polygon, const Texture *texture, Pixel *pixel, float depth, float coverage,
+-                 bool outline, float r, float g, float b, float s, float t) {
++// A shaded pixel of a polygon that Passes let through
++static inline void PlotColor(const Gpu3dPolygon *polygon, Pixel *pixel, float depth, float coverage, bool outline,
++                             uint16_t color, int alpha) {
+     uint32_t attr = polygon->attr;
+-    uint16_t color;
+-    int alpha;
+-
+-    if (!Shade(polygon, texture, r, g, b, s, t, &color, &alpha)) {
+-        return;
+-    }
+     bool translucent = alpha < 31;
+     if (translucent) {
+         // A translucent polygon does not draw over translucent pixels of its own ID
+@@ -436,6 +432,18 @@ static void Plot(const Gpu3dPolygon *polygon, const Texture *texture, Pixel *pix
+     pixel->alpha = (uint8_t)alpha;
+ }
+ 
++// A polygon's pixel that Passes let through
++static void Plot(const Gpu3dPolygon *polygon, const Texture *texture, Pixel *pixel, float depth, float coverage,
++                 bool outline, float r, float g, float b, float s, float t) {
++    uint16_t color;
++    int alpha;
++
++    if (!Shade(polygon, texture, r, g, b, s, t, &color, &alpha)) {
++        return;
++    }
++    PlotColor(polygon, pixel, depth, coverage, outline, color, alpha);
++}
++
+ static float Edge(const Gpu3dVertex *a, const Gpu3dVertex *b, float x, float y) {
+     return (b->x - a->x) * (y - a->y) - (b->y - a->y) * (x - a->x);
+ }
+@@ -466,6 +474,9 @@ static void Triangle(const Gpu3dPolygon *polygon, const Texture *texture, const
+     int maxX = CeilInFrame(SDL_clamp(right, 0.0f, WIDTH - 1.0f));
+     int minY = (int)SDL_clamp(top, 0.0f, HEIGHT - 1.0f);
+     int maxY = CeilInFrame(SDL_clamp(bottom, 0.0f, HEIGHT - 1.0f));
++    if (minY < sRowMin) minY = sRowMin;
++    if (maxY > sRowMax) maxY = sRowMax;
++    if (minY > maxY) return;
+     float iw0 = 1 / v0->w, iw1 = 1 / v1->w, iw2 = 1 / v2->w;
+     bool own0 = OwnsEdge(v1, v2, area), own1 = OwnsEdge(v2, v0, area), own2 = OwnsEdge(v0, v1, area);
+     float inverseArea = 1 / area;
+@@ -564,9 +575,207 @@ static void Triangle(const Gpu3dPolygon *polygon, const Texture *texture, const
+     }
+ }
+ 
++// dos-mister fast path: a quad that is a screen-aligned rectangle with one depth, one w, one color, and texture
++// coordinates that follow the axes (s along x, t along y), as sprites drawn in 3D are. It covers the pixels the two
++// fan triangles cover (top-left rule: left and top edges are the rectangle's own), with the same depth, color and
++// texture coordinates, without per-pixel edge functions or perspective divisions. NITRO_FASTRECT=0 turns it off.
++static int sFastRect = -1;
++// dos-mister: fast-path pixels per stage, summed: tested, failed depth, transparent texel, plotted; rects; other polys
++unsigned long long g_dos_render_count[6];
++
++static float AxisDistance(const Gpu3dVertex *a, const Gpu3dVertex *b, float px, float py) {
++    return a->x == b->x ? fabsf(px - a->x) : fabsf(py - a->y);
++}
++
++// Shaded colors of a paletted texture for one vertex color in modulate mode: the palette's colors, each channel
++// modulated as Shade does. Cached per frame by palette address, format and color (palettes are copied per frame)
++typedef struct PaletteLut {
++    uint32_t palette;
++    int format;
++    int r, g, b;
++    uint32_t frame;
++    uint16_t color[256];
++} PaletteLut;
++static PaletteLut sLuts[32];
++static uint32_t sLutFrame = 1;
++static int sLutNext;
++
++static const uint16_t *ShadedPalette(const Texture *texture, int vr, int vg, int vb) {
++    for (int i = 0; i < 32; i++) {
++        const PaletteLut *l = &sLuts[i];
++        if (l->frame == sLutFrame && l->palette == texture->palette && l->format == texture->format && l->r == vr &&
++            l->g == vg && l->b == vb) {
++            return l->color;
++        }
++    }
++    PaletteLut *l = &sLuts[sLutNext];
++    sLutNext = (sLutNext + 1) & 31;
++    l->palette = texture->palette;
++    l->format = texture->format;
++    l->r = vr; l->g = vg; l->b = vb;
++    l->frame = sLutFrame;
++    int count = texture->format == 3 ? 16 : 256;
++    for (int index = 0; index < count; index++) {
++        uint16_t c = PaletteColor(texture->palette + index * 2);
++        l->color[index] = (uint16_t)(Modulate(c & 31, vr) | Modulate((c >> 5) & 31, vg) << 5 |
++                                     Modulate((c >> 10) & 31, vb) << 10);
++    }
++    return l->color;
++}
++
++static bool FastRect(const Gpu3dPolygon *polygon, const Texture *texture, bool wBuffer) {
++    if (polygon->vertexCount != 4) return false;
++    const Gpu3dVertex *v = polygon->vertices;
++    for (int k = 0; k < 4; k++) {
++        const Gpu3dVertex *a = &v[k], *b = &v[(k + 1) & 3];
++        if (a->x != b->x && a->y != b->y) return false;
++        if (a->x == b->x && a->y == b->y) return false;
++        if (a->x == b->x && a->s != b->s) return false;
++        if (a->y == b->y && a->t != b->t) return false;
++        if (b->z != v[0].z || b->w != v[0].w || b->r != v[0].r || b->g != v[0].g || b->b != v[0].b) return false;
++        if (!isfinite(a->x) || !isfinite(a->y)) return false;
++    }
++    float L = v[0].x, R = v[0].x, T = v[0].y, B = v[0].y;
++    float sL = v[0].s, sR = v[0].s, tT = v[0].t, tB = v[0].t;
++    for (int k = 1; k < 4; k++) {
++        if (v[k].x < L) { L = v[k].x; sL = v[k].s; }
++        if (v[k].x > R) { R = v[k].x; sR = v[k].s; }
++        if (v[k].y < T) { T = v[k].y; tT = v[k].t; }
++        if (v[k].y > B) { B = v[k].y; tB = v[k].t; }
++    }
++    if (!(R > L && B > T)) return false;
++    // Pixel centers with L <= x + 0.5 < R and T <= y + 0.5 < B, within the frame
++    int minX = (int)ceilf(L - 0.5f), maxX = (int)ceilf(R - 0.5f) - 1;
++    int minY = (int)ceilf(T - 0.5f), maxY = (int)ceilf(B - 0.5f) - 1;
++    if (minX < 0) minX = 0;
++    if (minY < 0) minY = 0;
++    if (maxX > WIDTH - 1) maxX = WIDTH - 1;
++    if (maxY > HEIGHT - 1) maxY = HEIGHT - 1;
++    if (minY < sRowMin) minY = sRowMin;
++    if (maxY > sRowMax) maxY = sRowMax;
++    if (minX > maxX || minY > maxY) return true;
++    const float depth = wBuffer ? v[0].w : v[0].z;
++    const float ds = (sR - sL) / (R - L), dt = (tB - tT) / (B - T);
++    const float r = v[0].r, g = v[0].g, b = v[0].b;
++    // The two triangles of the fan, for edge pixels: (v0, v1, v2) with outer edges v0-v1 and v1-v2, and (v0, v2, v3)
++    // with outer edges v2-v3 and v3-v0; the diagonal v0-v2 is owned by one of them
++    const float area1 = Edge(&v[0], &v[1], v[2].x, v[2].y), area2 = Edge(&v[0], &v[2], v[3].x, v[3].y);
++    // Modulate mode with a paletted texture and no alpha test, as Shade works it out: the texel's palette color
++    // modulated by the vertex color, alpha the polygon's (texel alpha 31), nothing where color 0 is transparent
++    const uint32_t attr = polygon->attr;
++    const bool simple = texture->textured && ATTR_MODE(attr) == 0 && (texture->format == 3 || texture->format == 4) &&
++                        !(REG_DISP3DCNT & DISP3DCNT_ALPHA_TEST);
++    const uint16_t *lut = simple ? ShadedPalette(texture, (int)r, (int)g, (int)b) : NULL;
++    const int alpha = ATTR_ALPHA(attr) == 0 ? 31 : ATTR_ALPHA(attr);
++    const int width = texture->width, height = texture->height;
++    // The tight loop: texels one apiece along the row (s steps by exactly 1 or -1, so each pixel's texel is the
++    // first's plus its count, and no wrap is needed while they all lie in the texture), a plain depth test
++    const bool tight = simple && (ds == 1.0f || ds == -1.0f) && !(attr & ATTR_DEPTH_EQUAL) &&
++                       ATTR_MODE(attr) != MODE_SHADOW && !(REG_DISP3DCNT & DISP3DCNT_FOG);
++    const int step = ds > 0 ? 1 : -1;
++    const int txFirst = tight ? FloorInt(sL + (minX + 0.5f - L) * ds) : 0;
++    const int txLast = txFirst + step * (maxX - minX);
++    const bool inRange = txFirst >= 0 && txFirst < width && txLast >= 0 && txLast < width;
++    const uint8_t polygonId = (uint8_t)ATTR_ID(attr);
++    const bool fogBit = (attr & ATTR_FOG) != 0;
++    const bool own1 = OwnsEdge(&v[2], &v[0], area1), own2 = OwnsEdge(&v[0], &v[2], area2);
++    for (int y = minY; y <= maxY; y++) {
++        const float py = y + 0.5f;
++        const float t = tT + (py - T) * dt;
++        const float dy = SDL_min(py - T, B - py);
++        Pixel *row = sFrame[y];
++        const uint32_t rowTexel = simple ? (uint32_t)(Wrap(FloorInt(t), height, texture->repeatT, texture->flipT) * width) : 0;
++        if (tight && inRange) {
++            // The row's texture bytes, when they lie in one texture slot
++            const uint32_t rowStart = texture->base + (texture->format == 3 ? rowTexel / 2 : rowTexel);
++            const uint32_t rowBytes = texture->format == 3 ? (uint32_t)width / 2 : (uint32_t)width;
++            const uint8_t *slot = sTextureSlots[(rowStart >> 17) & 3];
++            if (slot != NULL && (rowStart & 0x1ffff) + rowBytes <= 0x20000 &&
++                ((rowStart + rowBytes - 1) >> 17) == (rowStart >> 17)) {
++                const uint8_t *bytes = slot + (rowStart & 0x1ffff);
++                const bool pal16 = texture->format == 3, zeroClear = texture->color0Transparent;
++                int tx = txFirst;
++                for (int x = minX; x <= maxX; x++, tx += step) {
++                    Pixel *pixel = &row[x];
++                    if (!(depth < pixel->depth)) continue;
++                    int index = pal16 ? (bytes[tx >> 1] >> ((tx & 1) * 4)) & 15 : bytes[tx];
++                    if (index == 0 && zeroClear) continue;
++                    const float px = x + 0.5f;
++                    float coverage = 1.0f;
++                    bool outline = false;
++                    if (SDL_min(dy, SDL_min(px - L, R - px)) < 1.0f) {
++                        float e1 = Edge(&v[2], &v[0], px, py) / area1;
++                        bool inFirst = e1 > 0 || (e1 == 0 && own1);
++                        if (e1 == 0 && !own1 && !own2) inFirst = true;
++                        float distance = inFirst ? SDL_min(AxisDistance(&v[0], &v[1], px, py), AxisDistance(&v[1], &v[2], px, py))
++                                                 : SDL_min(AxisDistance(&v[2], &v[3], px, py), AxisDistance(&v[3], &v[0], px, py));
++                        coverage = SDL_clamp(distance + 0.5f, 0.0f, 1.0f);
++                        outline = distance < 1.0f;
++                    }
++                    if (alpha == 31) {
++                        // PlotColor's opaque case
++                        pixel->translucent = false;
++                        pixel->polygonId = polygonId;
++                        pixel->opaqueId = polygonId;
++                        pixel->outline = outline;
++                        pixel->fog = fogBit;
++                        pixel->coverage = (uint8_t)(coverage * 31 + 0.5f);
++                        pixel->below = pixel->color;
++                        pixel->depth = depth;
++                        pixel->color = lut[index];
++                        pixel->alpha = 31;
++                    } else {
++                        PlotColor(polygon, pixel, depth, coverage, outline, lut[index], alpha);
++                    }
++                }
++                continue;
++            }
++        }
++        for (int x = minX; x <= maxX; x++) {
++            const float px = x + 0.5f;
++            Pixel *pixel = &row[x];
++            g_dos_render_count[0]++;
++            if (!Passes(polygon, pixel, depth)) { g_dos_render_count[1]++; continue; }
++            float coverage = 1.0f;
++            bool outline = false;
++            if (SDL_min(dy, SDL_min(px - L, R - px)) < 1.0f) {
++                // Which triangle owns the pixel, as the fan's rasterization decides it
++                float e1 = Edge(&v[2], &v[0], px, py) / area1;
++                bool inFirst = e1 > 0 || (e1 == 0 && own1);
++                if (e1 == 0 && !own1 && !own2) inFirst = true;
++                float distance = inFirst ? SDL_min(AxisDistance(&v[0], &v[1], px, py), AxisDistance(&v[1], &v[2], px, py))
++                                         : SDL_min(AxisDistance(&v[2], &v[3], px, py), AxisDistance(&v[3], &v[0], px, py));
++                coverage = SDL_clamp(distance + 0.5f, 0.0f, 1.0f);
++                outline = distance < 1.0f;
++            }
++            const float s = sL + (px - L) * ds;
++            if (simple) {
++                uint32_t texel = rowTexel + (uint32_t)Wrap(FloorInt(s), width, texture->repeatS, texture->flipS);
++                int index = texture->format == 3 ? (TexByte(texture->base + texel / 2) >> ((texel % 2) * 4)) & 15
++                                                 : TexByte(texture->base + texel);
++                if (index == 0 && texture->color0Transparent) { g_dos_render_count[2]++; continue; }
++                g_dos_render_count[3]++;
++                PlotColor(polygon, pixel, depth, coverage, outline, lut[index], alpha);
++            } else {
++                Plot(polygon, texture, pixel, depth, coverage, outline, r, g, b, s, t);
++            }
++        }
++    }
++    return true;
++}
++
+ // As a fan of triangles from the first vertex, whose edges between triangles are not the polygon's
+ static void DrawPolygon(const Gpu3dPolygon *polygon, bool wBuffer) {
+     Texture texture = TextureOf(polygon);
++    if (sFastRect < 0) {
++        const char *e = SDL_getenv("NITRO_FASTRECT");
++        sFastRect = !(e && e[0] == '0');
++    }
++    if (sFastRect && FastRect(polygon, &texture, wBuffer)) {
++        g_dos_render_count[4]++;
++        return;
++    }
++    g_dos_render_count[5]++;
+     int last = polygon->vertexCount - 1;
+     for (int i = 1; i + 1 < polygon->vertexCount; i++) {
+         bool outer[3] = {true, i + 1 == last, i == 1};
+@@ -654,13 +863,15 @@ static void Finish(bool wBuffer, float clearDepth) {
+     }
+ }
+ 
+-static void Render(const Gpu3dPolygonList *list) {
+-    uint32_t clear = REG_CLEAR_COLOR;
+-    float clearDepth = (float)((REG_CLEAR_DEPTH & 0x7fff) * 0x200 + 0x1ff);
+-    static int order[GPU3D_MAX_POLYGONS];
+-    int translucentCount = 0;
++// dos-mister: seconds spent in each stage (clear, opaque, translucent, finish), summed over frames
++double g_dos_render_phase[4];
++static double PhaseNow(void) { return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
+ 
+-    for (int y = 0; y < HEIGHT; y++) {
++// Every pixel meets the same polygons in the same order whichever strip it is drawn in, so the frame comes out the
++// same; a strip of the frame buffer stays in the cache while all the polygons are drawn into it.
++// NITRO_STRIP=<rows> (default 32; 0 or 192 draws the whole frame at once)
++static void ClearRows(uint32_t clear, float depth, int y0, int y1) {
++    for (int y = y0; y <= y1; y++) {
+         for (int x = 0; x < WIDTH; x++) {
+             Pixel *pixel = &sFrame[y][x];
+             pixel->color = (uint16_t)(clear & 0x7fff);
+@@ -673,33 +884,88 @@ static void Render(const Gpu3dPolygonList *list) {
+             pixel->stencil = false;
+             pixel->coverage = 31;
+             pixel->below = pixel->color;
+-            pixel->depth = list->wBuffer ? INFINITY : clearDepth;
++            pixel->depth = depth;
+         }
+     }
++}
++
++static void Render(const Gpu3dPolygonList *list) {
++    double phase0 = PhaseNow();
++    sLutFrame++;
++    uint32_t clear = REG_CLEAR_COLOR;
++    float clearDepth = (float)((REG_CLEAR_DEPTH & 0x7fff) * 0x200 + 0x1ff);
++    static int order[GPU3D_MAX_POLYGONS], opaque[GPU3D_MAX_POLYGONS];
++    static float top[GPU3D_MAX_POLYGONS], bottom[GPU3D_MAX_POLYGONS];
++    static int stripRows = -1;
++    if (stripRows < 0) {
++        const char *e = SDL_getenv("NITRO_STRIP");
++        stripRows = e ? SDL_atoi(e) : 32;
++        if (stripRows <= 0 || stripRows > HEIGHT) stripRows = HEIGHT;
++    }
++    int translucentCount = 0, opaqueCount = 0;
++
+     for (int i = 0; i < list->count; i++) {
+-        if (list->polygons[i].translucent) {
++        const Gpu3dPolygon *polygon = &list->polygons[i];
++        float t = polygon->vertices[0].y, b = t;
++        for (int k = 1; k < polygon->vertexCount; k++) {
++            t = SDL_min(t, polygon->vertices[k].y);
++            b = SDL_max(b, polygon->vertices[k].y);
++        }
++        top[i] = t;
++        bottom[i] = b;
++        if (polygon->translucent) {
+             order[translucentCount++] = i;
+         } else {
+-            DrawPolygon(&list->polygons[i], list->wBuffer);
++            opaque[opaqueCount++] = i;
+         }
+     }
+     // By their topmost line, keeping the order given among equals
+     if (!list->manualSort) {
+         for (int i = 1; i < translucentCount; i++) {
+             int index = order[i];
+-            float top = TopY(&list->polygons[index]);
++            float topY = TopY(&list->polygons[index]);
+             int j = i - 1;
+-            while (j >= 0 && TopY(&list->polygons[order[j]]) > top) {
++            while (j >= 0 && TopY(&list->polygons[order[j]]) > topY) {
+                 order[j + 1] = order[j];
+                 j--;
+             }
+             order[j + 1] = index;
+         }
+     }
+-    for (int i = 0; i < translucentCount; i++) {
+-        DrawPolygon(&list->polygons[order[i]], list->wBuffer);
+-    }
++    const float depth = list->wBuffer ? INFINITY : clearDepth;
++    double phase1 = PhaseNow();
++    g_dos_render_phase[0] += phase1 - phase0;
++    double tClear = 0, tOpaque = 0, tTranslucent = 0;
++    for (int y0 = 0; y0 < HEIGHT; y0 += stripRows) {
++        int y1 = SDL_min(y0 + stripRows, HEIGHT) - 1;
++        double a = PhaseNow();
++        ClearRows(clear, depth, y0, y1);
++        double b = PhaseNow();
++        sRowMin = y0;
++        sRowMax = y1;
++        // A polygon is drawn into a strip whose rows its extent reaches, with a row of margin for rounding
++        for (int i = 0; i < opaqueCount; i++) {
++            int index = opaque[i];
++            if (bottom[index] < y0 - 1 || top[index] > y1 + 2) continue;
++            DrawPolygon(&list->polygons[index], list->wBuffer);
++        }
++        double c = PhaseNow();
++        for (int i = 0; i < translucentCount; i++) {
++            int index = order[i];
++            if (bottom[index] < y0 - 1 || top[index] > y1 + 2) continue;
++            DrawPolygon(&list->polygons[index], list->wBuffer);
++        }
++        double d = PhaseNow();
++        tClear += b - a; tOpaque += c - b; tTranslucent += d - c;
++    }
++    sRowMin = 0;
++    sRowMax = HEIGHT - 1;
++    g_dos_render_phase[0] += tClear;
++    g_dos_render_phase[1] += tOpaque;
++    g_dos_render_phase[2] += tTranslucent;
++    double phase3 = PhaseNow();
+     Finish(list->wBuffer, clearDepth);
++    g_dos_render_phase[3] += PhaseNow() - phase3;
+ }
+ 
+ static void SoftwareRender(const Gpu3dPolygonList *list) {
