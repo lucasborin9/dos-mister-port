@@ -58,6 +58,36 @@ Written 2026-12-20. Follows `docs/native-port-handoff.md` (next step 1, "settle 
 M2 and M3 don't depend on the decompilation, so they can run alongside M1. M3 is still measured with the recomp,
 as the handoff suggests.
 
+## M1: separating library code from game code
+
+### Reference sources (WSL `~/dos-mister/src`, never in the repository)
+- `ntrtwl-NitroSDK` (NitroSDK 4.2.30001) and `ntrtwl-NitroSystem` (071126.1): decompiled C, what pokeheartgold
+  builds and runs on NitroSDK-PC. `pokediamond/arm9/lib` has NitroSDK, libnns and MSL_C as C too.
+- All of it is C for the Metrowerks compiler, which we don't have, so DoS's library functions can't be matched
+  byte for byte. They don't need decompiling, though: once a DoS library function is named, ntrtwl's C stands in
+  for it. DoS's SDK is 2.0 against ntrtwl's 4.2, so check each module's API differences as it is linked.
+
+### M1a: where the libraries are (2026-12-20, `tools/decomp/libsplit.py`)
+Library code never calls game code directly, and the linker puts the game's objects before the libraries. So the
+libraries in main are the address suffix whose functions only call each other, or the library code the linker
+puts below the game (BIOS calls and crt0, below `main` = NitroMain at 0x02000B24). Among the cuts that satisfy
+this, the libraries' one is the suffix that game code (the overlays) calls least: 2.6% of its functions, against
+18% for main's game code.
+
+| Block in main | Range | Functions |
+|---|---|---|
+| Secure-area BIOS calls, crt0 | 0x02000000 – 0x02000B23 | 25 |
+| Game | 0x02000B24 – 0x0204FD53 | 1,428 |
+| Library, part 1: probably NitroSystem (calls part 2, never called by it) | 0x0204FD54 – 0x0205AB9B | 284 |
+| Library, part 2: probably NitroSDK and the C library | 0x0205AB9C – end | 684 |
+
+- The cut at 0x0204FD54 has no backward call into game code. The calls below it all go to the BIOS stubs and crt0.
+- Overlays: all 39 call main's game code heavily, and none ends in a block that calls only library code (same test
+  inside ov000 and ov001). They are game code.
+- ITCM (21 functions) is mixed: it calls library and game code and is called by both. Sort it by hand in M1b.
+- **About 4,750 functions are game code to decompile** (5,759 − 993 library functions in main − up to 21 in ITCM),
+  against ~5,500 in the handoff's estimate. The ~1,000 library functions are to be named (M1b), not decompiled.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
