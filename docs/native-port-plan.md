@@ -140,6 +140,26 @@ this, the libraries' one is the suffix that game code (the overlays) calls least
   code, or named when the NitroSDK-PC link (M4) shows which SDK call each one stands for.
 - M1 is done: ~4,750 game functions to decompile, 204 library calls resolved to SDK/NitroSystem/C library names.
 
+## M2: the host on the MiSTer (in progress)
+
+**What the host does today.** `host/video.c` draws either through SDL's GPU API (Vulkan SPIR-V shaders, which
+Pinedra can't run) or through a software path that uploads a 256x384 frame through the same GPU API. Sound goes
+through an SDL audio stream (`host/sound.c`), input through SDL gamepads (`host/input.c`). A game module is a
+shared library with `nitrosdk_pc_module_init` and `NitroMain`, built with `nitrosdk_pc_add_game_module`; the host
+also needs a ROM file (header, FAT, FNT, overlay table).
+
+**MiSTer backend** (environment `DOS_MISTER_PINEDRA=1`, as on the recomp route):
+- Video: the software path's frame goes to `dos_mister_present` (`port/mister/mister_present.c`: Pinedra GL,
+  HDMI/CRT layouts) in place of the SDL GPU upload; the 3D engine uses the GL renderer (`NITROSDK_PC_RENDERER=gl`,
+  already in `patches/nitrosdk-pc-dos.patch`). The GPU 2D path from M3 replaces the software 2D in M6.
+- Sound: `pc_sound_advance`'s mixed frames go to `dos_mister_audio_write` in place of the SDL stream.
+- Input: SDL gamepads as on the recomp route (`SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT`), unchanged.
+- Build: armhf with the existing toolchain and SDL3 prefix, linked `-no-pie` at 0x20000000 (the memory map's
+  fixed addresses, as found in M3).
+
+**Test module:** an original test program (no game data): a BG text layer and a sprite moved with the D-pad, a
+PSG tone on A, written straight to the DS registers; a tiny ROM image built alongside it for the host to open.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
