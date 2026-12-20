@@ -186,6 +186,36 @@ PSG tone on A, written straight to the DS registers; a tiny ROM image built alon
 - The host's settings and console file go under `XDG_CONFIG_HOME`/`XDG_STATE_HOME`, pointed into the package
   folder by the run script (`/root/.local` is read-only on the MiSTer).
 
+## M4: the DoS module boots (in progress)
+
+**Approach: run the game's own ARM code natively first, replace it with C function by function.** The MiSTer's
+A9 runs ARMv5TE code as is, and NitroSDK-PC already maps the DS's memory at the DS's own addresses (0x02000000 main
+RAM, 0x01FF8000 ITCM, DTCM where the game puts it). So the DoS module does not need all ~4,750 game functions in C
+before anything runs:
+- **Loader** (in the module): reads the ARM9 binary from *your* ROM at start (uncompressed in DoS: ROM 0x4000,
+  0xC6B98 bytes, to 0x02000000), copies the autoloads (ITCM, DTCM; list at 0x020C6B80), clears BSS
+  (0x020C0740–0x0219E3E0), runs the static initializers and calls the game's `NitroMain`. Nothing from the ROM is in
+  the module or the repository; the ROM is read at run time as before.
+- **SDK layer in place of the game's SDK**: the entry of each library function that NitroSDK-PC's SDK layer
+  provides (the names from M1) is patched to jump into the layer's C version. Functions the layer calls but doesn't
+  define (gen_stubs' list) become jumps to the game's own copy at its known address instead of stubs.
+- **Decompiled C**: each decompiled game function goes into the module and the original's entry is patched to jump
+  to it; its calls to functions still in ARM code go to their fixed addresses. The module grows into the full C
+  port; when the last function is in C the loader no longer needs the ARM code.
+- **ABI**: the game's code is compiled with soft-float conventions, so the module builds `-mfloat-abi=softfp`
+  (VFP instructions, float arguments in integer registers). The host's table has no float arguments.
+- **Host changes**: main RAM, ITCM and the overlay area mapped executable (`PROT_EXEC` in `memmap.c`); code the
+  game loads (overlays) needs the A9's instruction cache cleared (`IC_InvalidateRange` → `__clear_cache`).
+- **Hardware access from ARM code**: plain loads and stores to the I/O page, which the host maps as memory and syncs
+  at the next SDK call. Registers that need an action per access (3D FIFO, timers, divider, KEYINPUT, IF) are only
+  right through the SDK layer; game code that touches them directly gets replaced by C early, or trapped if needed.
+- **Testing on the PC**: the armhf host under qemu-arm (user mode) in the build container, headless with
+  screenshots; frames compared with the recomp.
+- **SDK headers**: the SDK layer compiles against the official-layout headers in `~/dos-mister/src/ntrtwl-NitroSDK`
+  (36 of 41 files compile as is; the rest need small header fixes). DoS's SDK 2.0 struct layouts are checked where the
+  game's code and the layer share a structure (threads, files, alarms).
+- Downside: this only runs on ARM; an x86 PC build comes once the game is all C.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
