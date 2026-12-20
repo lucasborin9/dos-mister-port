@@ -13,8 +13,11 @@ TARGET="--target=arm-linux-gnueabihf --gcc-toolchain=/usr -mcpu=cortex-a9 -mfpu=
 docker exec -e SDL3_FLAGS="-L/src/armhf-prefix/lib -lSDL3" "$NAME" \
   bash /port/tools/nsp_mister/build_host.sh /src/nitrosdk-pc /src/nsp-armhf /src/nsp-work clang-20 \
   $TARGET -fuse-ld=lld-20 -no-pie -Wl,--image-base=0x20000000 -I/src/armhf-prefix/include
-docker exec "$NAME" clang-20 $TARGET -fuse-ld=lld-20 -shared -fPIC -O2 -nostdlib -I/src/nitrosdk-pc/include \
-  /port/tools/nsp_mister/test_module.c -o /src/nsp-test_module.so
+# With the compiler's runtime, as nitrosdk_pc_add_game_module links it: the A9 has no divide instruction, so
+# divisions become calls such as __aeabi_uldivmod
+docker exec "$NAME" bash -c "clang-20 $TARGET -fuse-ld=lld-20 -shared -fPIC -O2 -nostdlib -Wl,--no-undefined \
+  -I/src/nitrosdk-pc/include /port/tools/nsp_mister/test_module.c \
+  \$(clang-20 $TARGET -print-libgcc-file-name) -o /src/nsp-test_module.so"
 
 rm -rf "$OUT"; mkdir -p "$OUT/lib" "$OUT/core"
 cp "$SRC/nsp-armhf" "$OUT/nitrosdk-pc"

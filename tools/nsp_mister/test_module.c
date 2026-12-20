@@ -43,6 +43,17 @@ static u16 Rgb(int r, int g, int b) {
     return (u16)(r | (g << 5) | (b << 10));
 }
 
+// The ARM runtime's division by zero, which in libgcc calls raise(): a module imports nothing, so it gives 0 here
+int __aeabi_idiv0(int r) {
+    (void)r;
+    return 0;
+}
+
+long long __aeabi_ldiv0(long long r) {
+    (void)r;
+    return 0;
+}
+
 int nitrosdk_pc_module_init(const PcHostApi *host) {
     H = host;
     return host->version == PC_HOST_API_VERSION;
