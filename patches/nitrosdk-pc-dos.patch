@@ -417,3 +417,91 @@ index 9be6c75..c9d3492 100644
  }
  
  static void SoftwareRender(const Gpu3dPolygonList *list) {
+diff --git a/host/sound.c b/host/sound.c
+index cbf81bb..5b37a5d 100644
+--- a/host/sound.c
++++ b/host/sound.c
+@@ -116,6 +116,13 @@ void pc_sound_set_focused(bool focused) {
+     ApplyGain();
+ }
+ 
++#if defined(DOS_MISTER)
++// dos-mister: on the MiSTer the mixed sound goes to /dev/MrAudio through port/nsp_mister/nsp_mister.c
++bool dos_nsp_mister_audio_on(void);
++void dos_nsp_mister_audio(const int16_t *frames, int count);
++static bool sMister;
++#endif
++
+ bool pc_sound_init(void) {
+     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, OUTPUT_RATE};
+ 
+@@ -124,6 +131,12 @@ bool pc_sound_init(void) {
+     if (dump != NULL) {
+         sDump = SDL_IOFromFile(dump, "wb");
+     }
++#if defined(DOS_MISTER)
++    if (dos_nsp_mister_audio_on()) {
++        sMister = true;
++        return true;
++    }
++#endif
+     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+         SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "SDL_InitSubSystem: %s", SDL_GetError());
+         return false;
+@@ -419,6 +432,11 @@ void pc_sound_advance(uint64_t ns) {
+                 SDL_FlushIO(sDump);
+             }
+         }
++#if defined(DOS_MISTER)
++        if (sMister) {
++            dos_nsp_mister_audio(chunk, count);
++        }
++#endif
+         if (sStream != NULL) {
+             int queued = SDL_GetAudioStreamQueued(sStream);
+             // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
+diff --git a/host/video.c b/host/video.c
+index 0ffe018..b8e5099 100644
+--- a/host/video.c
++++ b/host/video.c
+@@ -60,6 +60,12 @@ static SDL_GPUGraphicsPipeline *sMenuPipeline;
+ static SDL_GPUTextureFormat sMenuFormat;
+ static SDL_GPUSampler *sMenuSampler;
+ 
++#if defined(DOS_MISTER)
++// dos-mister: on the MiSTer the software frame goes to Pinedra through port/nsp_mister/nsp_mister.c
++bool dos_nsp_mister_active(void);
++void dos_nsp_mister_present(const uint32_t *frame);
++#endif
++
+ bool pc_video_headless(void) {
+     return SDL_getenv("NITROSDK_PC_HEADLESS") != NULL;
+ }
+@@ -148,6 +154,14 @@ static void InitOutput(void) {
+ }
+ 
+ bool pc_video_init(void) {
++#if defined(DOS_MISTER)
++    if (dos_nsp_mister_active()) {
++        pc_layout_init(false);
++        pc_layout_init_widescreen(false);
++        SDL_Log("dos-mister: the screens go to Pinedra; the 3D engine renders in software");
++        return true;
++    }
++#endif
+     pc_layout_init(!pc_video_headless());
+     if (pc_video_headless()) {
+         if (WantsGpu() && InitHeadlessGpu()) {
+@@ -871,6 +885,12 @@ static int64_t PresentGpu(void) {
+ }
+ 
+ int64_t pc_video_present(void) {
++#if defined(DOS_MISTER)
++    if (dos_nsp_mister_active()) {
++        dos_nsp_mister_present(sFrame);
++        return 0;
++    }
++#endif
+     if (sDevice == NULL) {
+         return -1;
+     }

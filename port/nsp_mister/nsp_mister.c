@@ -1,0 +1,69 @@
+// dos-mister: NitroSDK-PC's host on the MiSTer (M2).
+//
+// The host's software frame (256 x 384, both screens, ABGR8888) goes to the MiSTer presenter
+// (port/mister/mister_present.c: Pinedra GL, HDMI/CRT layouts, the MiSTer's controller as an SDL virtual gamepad),
+// and its mixed sound to /dev/MrAudio through the same file. NitroSDK-PC's host calls these from video.c and sound.c
+// when built with -DDOS_MISTER (patches/nitrosdk-pc-dos.patch). Turned on by DOS_MISTER_PINEDRA=1.
+#include "../mister/mister_present.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define DS_W 256
+#define DS_H 192
+
+bool dos_nsp_mister_active(void) {
+    return dos_mister_present_active();
+}
+
+// ABGR8888 (bytes R, G, B, A) to the presenter's ARGB8888 (bytes B, G, R, A)
+static void Swizzle(uint32_t *out, const uint32_t *in) {
+    for (int i = 0; i < DS_W * DS_H; i++) {
+        uint32_t p = in[i];
+        out[i] = (p & 0xff00ff00u) | ((p & 0xffu) << 16) | ((p >> 16) & 0xffu);
+    }
+}
+
+void dos_nsp_mister_present(const uint32_t *frame) {
+    static uint32_t top[DS_W * DS_H], bottom[DS_W * DS_H];
+    Swizzle(top, frame);
+    Swizzle(bottom, frame + DS_W * DS_H);
+    dos_mister_present(top, DS_W, bottom, DS_W);
+}
+
+bool dos_nsp_mister_audio_on(void) {
+    return dos_mister_audio_active();
+}
+
+void dos_nsp_mister_audio(const int16_t *frames, int count) {
+    dos_mister_audio_write(frames, (uint32_t)count);
+}
+
+// The presenter's hooks into the recomp's frontend, unused here: engine A's split layers (the host composes the
+// whole screen itself) and the recomp's save timer
+unsigned dos_gpu2d_front_index(void) {
+    return 0;
+}
+
+void dos_io_save_tick(void) {
+}
+
+// The presenter's GL 3D layer (port/mister/mister_3d.c) stays off in M2: NitroSDK-PC's 3D engine renders into the
+// frame in software. The GL renderer comes back through the host's own hook (NITROSDK_PC_RENDERER=gl) at M6.
+bool dos_mister_3d_active(void) {
+    return false;
+}
+
+void dos_mister_3d_draw(int slot, float x, float y, float w, float h, int windowH, float darken) {
+    (void)slot;
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)windowH;
+    (void)darken;
+}
+
+void dos_mister_3d_stats(unsigned long long *frames, unsigned long long *batches, unsigned long long *uploads) {
+    *frames = *batches = *uploads = 0;
+}

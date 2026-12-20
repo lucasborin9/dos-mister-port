@@ -140,7 +140,7 @@ this, the libraries' one is the suffix that game code (the overlays) calls least
   code, or named when the NitroSDK-PC link (M4) shows which SDK call each one stands for.
 - M1 is done: ~4,750 game functions to decompile, 204 library calls resolved to SDK/NitroSystem/C library names.
 
-## M2: the host on the MiSTer (in progress)
+## M2: the host on the MiSTer (built, MiSTer run pending)
 
 **What the host does today.** `host/video.c` draws either through SDL's GPU API (Vulkan SPIR-V shaders, which
 Pinedra can't run) or through a software path that uploads a 256x384 frame through the same GPU API. Sound goes
@@ -159,6 +159,23 @@ also needs a ROM file (header, FAT, FNT, overlay table).
 
 **Test module:** an original test program (no game data): a BG text layer and a sprite moved with the D-pad, a
 PSG tone on A, written straight to the DS registers; a tiny ROM image built alongside it for the host to open.
+
+**Built (2026-12-20), waiting for the MiSTer run.**
+- The host's x86-only parts turned out to be fine on ARM Linux: `fiber.c` (ucontext) and `memmap.c` check only
+  for Linux, `crash.c` keeps its backtraces and leaves out the x86 divide-by-zero decoder, and `preempt.c` falls
+  back to its "off" stub (no stopping game code that never reaches the host; DoS waits for vblank, so not needed).
+- `tools/nsp_mister/build_host.sh` compiles the host without CMake: placeholder shader arrays (the SDL GPU path is
+  unused), the fonts through `cmake/embed.py`, the network stubbed offline (`port/nsp_mister/net_stub.c`, no armhf
+  OpenSSL 3.5), plus `port/nsp_mister/nsp_mister.c` and the presenter. The presenter's own GL 3D layer stays off;
+  the host's 3D renders in software until M6.
+- Hooks in `host/video.c` (frame → presenter, no SDL window) and `host/sound.c` (mix → `/dev/MrAudio`), under
+  `-DDOS_MISTER`, in `patches/nitrosdk-pc-dos.patch`.
+- `tools/nsp_mister/test_module.c` talks to the host's table directly (no SDK layer needed): scrolling striped BG,
+  a 16x16 square on the D-pad, the bottom backdrop coloured per button, 440/880 Hz PSG tone on A/B.
+  `make_test_rom.py` writes its 1 KiB header-only ROM.
+- PC check (x64 WSL, headless): steady 60 fps (worst frame ~17.0 ms), screenshot correct.
+- MiSTer package: `scripts/docker/package_nsp_mister.sh` → `dist/dos-nsp` (9.1 MB), run with
+  `mister/nsp/run_nsp_test.sh`.
 
 ## M3: 2D on Pinedra (2026-12-20)
 
