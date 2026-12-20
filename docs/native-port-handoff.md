@@ -63,14 +63,62 @@ The profiler (`tools/pcprof.c` + `pcprof_report.py`/`pcprof_categories.py`, an L
 - Pinedra: GPU 3D ~3 ms per frame. The driver thread and our code share the second core.
 - The DS ARM9 runs at 67 MHz. The game's real work per frame should be small once it's native C. Confirming that is the first feasibility question.
 
-## Suggested first steps (not yet started)
-1. **Feasibility study (PC only):**
-   - Check whether a public DoS decompilation already exists. Don't assume either way.
-   - Measure how much game work a gameplay frame really does, to estimate native cost on the A9.
-   - List which SDK/NitroSystem calls DoS uses (GX 2D/3D, G2, sound SND/NNS, FS, CARD, OS, MI), compare them with what NitroSDK-PC covers, and note the gaps.
-   - Output: a go/no-go estimate in numbers for the user.
-2. Decide the build shape: DoS decomp as a NitroSDK-PC module, with the NitroSDK-PC host built for armhf (SDL3 + Pinedra GL + `/dev/MrAudio`).
-3. Plan the decompilation order. The game is unplayable until enough is native, so pick a path that is testable early, for example SDK and engine first, then the title screen, then one room.
+## Feasibility study (done 2026-12-20, PC only)
+
+**Verdict: GO, with one condition.** Native game code is cheap, about 1–2 ms of the 16.7 ms frame. Full speed depends on the graphics path: the DS 2D engines and the 3D geometry processing must be redone for Pinedra and not kept as CPU models of the DS hardware. Done the way they are today, they alone cost ~35 ms on the MiSTer.
+
+### 1. No public decompilation exists
+A web search (2026-12-20) found only Neguchads' static recompilation, plus decomps of other Castlevania games (SotN, Castlevania 64). The decompilation has to be done from scratch.
+
+### 2. How much work the game really does per frame
+- Method: retired-instruction counters in the recomp runner (`[dos-insn]` line, printed at exit). The room savestate was run for 300 and for 900 frames with `DOS_NATIVE=0`, and the two totals subtracted.
+- **ARM9 (game + SDK): ~223,000 instructions per frame.** For comparison, the DS ARM9 has 1.12 million cycles per frame. **ARM7: ~33,000 per frame.**
+- Native estimate on the A9: decompiled C at about 1–1.5 host instructions per original instruction, at about 0.5–0.9 IPC on 800 MHz. That is **~0.3–0.7 ms per frame**; allowing 3× for cache misses and SDK glue gives at most ~2 ms. The recompiled version of this same code costs ~54 ms on the MiSTer today.
+- The count is an upper bound: it includes any busy-wait loops.
+
+### 3. Hardware surface: how much of the code touches the DS hardware
+- Method: `tools/feasibility/hwsurf.py`, run over a full `dsd dis` disassembly (keep the output in WSL, never in the repo). It counts the functions whose literals or immediates name I/O registers, palette, VRAM or OAM.
+- **220 of 5,759 functions (3.8%) touch the hardware directly.** They sit mostly in main at 0x02050000–0x0206FFFF (118), which is very likely the linked NitroSDK/NitroSystem libraries.
+
+  | Module | Functions | Touch hardware |
+  |---|---|---|
+  | main | 2,421 | 202 |
+  | ov000 | 1,553 | 8 |
+  | ov001 | 1,156 | 5 |
+  | itcm | 21 | 5 |
+  | ov023–ov040 (bosses/modes) | 608 | 0 |
+
+- By block: 3D engine 67, 2D engine A 45, 2D engine B 29, system (IRQ/power/memory control) 28, palette 18, divider/sqrt 14, DMA 12, VRAM banks 10, OAM 6, VRAM 6, timers 5, IPC 3, cartridge 3, keypad 1.
+- This is a lower bound: pointers computed at run time (DMA or copies into VRAM) aren't seen. Even so, the boundary is narrow, and ov002–ov022 are pure data.
+- The ROM's files: 1,352 `.dat` files (game data), one `.sdat` (a NitroSystem sound archive, so the ARM7 runs the stock SDK sound driver, which NitroSDK-PC reimplements in `sdk/nitro/arm7/snd*.c`), 7 `.nsbmd` (NitroSystem 3D models, for bosses) and one `.dmd`.
+- The binaries are stripped: no `[SDK+...]` library strings, and dsd's built-in signatures know only `FS_LoadOverlay`/`FS_UnloadOverlay`. **Telling SDK functions from game functions is an open task.** Options: build signatures from labelled builds (pret's Pokémon decomps include decompiled NitroSDK), or identify them by hand from the hardware-touching cluster outward.
+
+### 4. MiSTer frame budget (figures measured earlier on the MiSTer unless marked "est.")
+
+| Part | Today | Target for 60 fps | How |
+|---|---|---|---|
+| Game + SDK code | ~54 ms recompiled | **~0.5–2 ms (est.)** | Decompiled C |
+| Sound (ARM7) | emulated | ~1–3 ms (est.) | NitroSDK-PC's native sequencer and mixer, possibly on core 2 |
+| 3D geometry processing (NitroSDK-PC's model) | ~9 ms | ≤3 ms | Send the sprite quads (0x02004280, ~530 per frame) straight to GL; slim down the matrix/vertex path |
+| 3D drawing (Pinedra) | ~3 ms | ~3 ms | Done (`port/gl3d/gpu3d_gl.c`); the driver thread runs on core 2 |
+| 2D engines A+B (per-scanline CPU model) | **~25 ms** | ≤3 ms | **Biggest risk.** Draw the BG tile layers and the HUD on Pinedra as tiled textures, or cache layers and redraw only changed tiles |
+| Presenting/compositing | ~4 ms | ≤2 ms | Compose on the GPU |
+| **Total** | ~174 ms | **~10–15 ms** | |
+
+- Keeping NitroSDK-PC's CPU models of the 2D/3D hardware as they are would give about 0.5–2 + 9 + 25 + 4 + 2 ≈ **40 ms (~25 fps)**. That would be playable and better than any emulator, but not 60 fps.
+- Moving the 2D to the second core doesn't help. It was measured: 177.6 ms vs 172.4 ms steady, because core 2 is busy with Pinedra's driver thread. The 2D work has to get cheaper, not move.
+
+### 5. Size of the job
+- About 5,500 functions to decompile (the 5,759 minus any SDK functions that NitroSDK-PC replaces).
+- The aim is behaviour matching, checked against the recomp (frame hashes, write streams), because there is no Metrowerks compiler.
+- A native graphics backend for the DS 2D engines on Pinedra.
+- An armhf port of the NitroSDK-PC host: SDL3 input, `/dev/MrAudio` sound, Pinedra GL, files from the user's ROM.
+
+## Suggested next steps
+1. **Settle the build shape:** the DoS decomp as a NitroSDK-PC module, with the host built for armhf. Check NitroSDK-PC's coverage against what DoS needs, in particular NitroSystem G3D (`.nsbmd`) and SND (`.sdat`). The host has `sdk/nitro/arm7/snd_seq.c`; the NitroSystem side needs checking.
+2. **Separate SDK from game code** (see 3. above). This decides how many functions really need decompiling.
+3. **Prototype the 2D-on-Pinedra path early,** since it's the biggest risk. Use the recomp: replace its gpu2d output with GPU-drawn tile layers for one room, and measure on the MiSTer before committing to the full decompilation.
+4. **Plan the decompilation order** so it's testable early: engine and main loop first, then the title screen, then one room. The recomp is the behaviour oracle throughout.
 
 ## House rules carried over
 - Never publish or commit ROM-derived material, including generated recomp C used as a reference.

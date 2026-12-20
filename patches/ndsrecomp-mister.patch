@@ -203,7 +203,7 @@ index 0000000..15d7003
 +
 +}  // namespace nds_fast_div
 diff --git a/runner/src/frontend.cpp b/runner/src/frontend.cpp
-index 8eff0cc..5f9db26 100644
+index 8eff0cc..7bc8992 100644
 --- a/runner/src/frontend.cpp
 +++ b/runner/src/frontend.cpp
 @@ -1,3 +1,7 @@
@@ -311,6 +311,17 @@ index 8eff0cc..5f9db26 100644
          const uint64_t latency_loop = latency_trace ? SDL_GetPerformanceCounter() : 0;
          const uint64_t latency_cycles_loop = latency_trace ? nds_frontend_latency::cycles() : 0;
          const uint32_t latency_queue_begin = latency_trace ? audio_queue_count(audio, audio_queue) : 0;
+@@ -7853,6 +7918,10 @@ int nds_run_interactive_frontend(const NdsFrontendOptions& initial_options) {
+             static_cast<unsigned long long>(shown_frames),
+             static_cast<unsigned long long>(synthetic_presents));
+         nds_profile_report(stderr);
++        // dos-mister feasibility: retired guest instructions per CPU (diff two runs
++        // of different length to remove the startup part).
++        std::fprintf(stderr, "[dos-insn] arm9=%llu arm7=%llu\n",
++                     (unsigned long long)g_insn_count[0], (unsigned long long)g_insn_count[1]);
+     }
+     const bool audio_failed = audio_queue_error ||
+         (require_audio &&
 diff --git a/runner/src/gpu2d.cpp b/runner/src/gpu2d.cpp
 index 1f7fc68..464d4e5 100644
 --- a/runner/src/gpu2d.cpp
