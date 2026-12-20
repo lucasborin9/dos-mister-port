@@ -79,10 +79,18 @@ def main():
     rows = nm(a.nm, a.object)
     defined = {n for n, t in rows if t in ("T", "W")}
     undefined = {n for n, t in rows if t == "U"}
+    # The SDK layer's weak variables (OS_IRQTable and the like) stand in for a game module's own: where the game has the
+    # variable, it is the game's, at its address
+    weak_data = {n for n, t in rows if t in ("V", "v")}
     runtime = {n for n, t in nm(a.nm, a.runtime, "--defined-only") if t in "TWD"}
     game, functions = game_symbols(a.symbols)
     keep = {p[0] for p in pairs(a.keep)}
-    extra = {p[0]: p[1] for p in pairs(a.extra)}
+    rows_extra = pairs(a.extra)
+    extra = {p[0]: p[1] for p in rows_extra if p[0] != "data"}
+    # "data NAME 0xADDR": a variable of the game's that the module uses, where the decomp hasn't named it
+    for p in rows_extra:
+        if p[0] == "data":
+            game[p[1]] = (int(p[2], 16), "data")
 
     patches = []  # (game name, address, C function)
     for name, (addr, kind) in sorted(game.items(), key=lambda kv: kv[1][0]):
@@ -101,6 +109,9 @@ def main():
     missing_extra = sorted(n for n in extra if n not in game and not n.startswith("0x"))
 
     veneers, stubs = [], []
+    for name in sorted(weak_data):
+        if name in game and game[name][1] != "function":
+            veneers.append((name,) + game[name])
     for name in sorted(undefined - runtime - OWN):
         if LINKER.search(name):
             continue

@@ -35,7 +35,18 @@ SDKDEF="-DSDK_ARM9 -DSDK_CODE_ARM -DSDK_TS -DSDK_FINALROM -DSDK_CW"
 # nitro/fx/fx_const.h is generated in the SDK's own build, from its table
 mkdir -p "$WORK/gen/nitro/fx"
 python3 "$SDKINC/gen/nitro/fx/gen_fx_const.py" "$SDKINC/gen/nitro/fx/fx_const.csv" "$WORK/gen/nitro/fx/fx_const.h"
-INC="-I$N/sdk/include -I$N/libc/include -I$SDKINC/include -I$WORK/gen -I$N/include -I$N/sdk"
+# DoS was built by CodeWarrior, which aligns 64-bit integers to 4 bytes in structures where clang's ARM ABI aligns them
+# to 8. The SDK's structures holding them (CPContext, and so OSContext and OSThread) then have DoS's layout only with
+# u64 and s64 aligned to 4: a copy of the SDK's types.h with that, searched before the SDK's own
+mkdir -p "$WORK/gen/nitro"
+sed -E 's/^(\s*typedef unsigned long long int u64);/\1 __attribute__((aligned(4)));/; s/^(\s*typedef signed long long int s64);/\1 __attribute__((aligned(4)));/' \
+  "$SDKINC/include/nitro/types.h" > "$WORK/gen/nitro/types.h"
+grep -q "u64 __attribute__((aligned(4)))" "$WORK/gen/nitro/types.h" || { echo "types.h: u64 not found"; exit 1; }
+# DoS links NitroSDK 2.0 (SDK version 0x02007532): the headers give its structures (the fixed thread table, thread
+# queues as bit masks) only for a major version below 3
+sed -E 's/^(#define SDK_VERSION_MAJOR\s+)[0-9]+/\12/' "$SDKINC/include/nitro/version.h" > "$WORK/gen/nitro/version.h"
+grep -qE "define SDK_VERSION_MAJOR\s+2" "$WORK/gen/nitro/version.h" || { echo "version.h: major not set"; exit 1; }
+INC="-I$N/sdk/include -I$N/libc/include -I$WORK/gen -I$SDKINC/include -I$N/include -I$N/sdk"
 
 fail=0
 for f in $LAYER "$N/sdk/overlay_sections.c" "$WORK/overlays.c"; do

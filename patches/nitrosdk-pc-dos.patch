@@ -1,8 +1,29 @@
 diff --git a/host/crash.c b/host/crash.c
-index 5523ea7..cfdfc4a 100644
+index 5523ea7..d9dc688 100644
 --- a/host/crash.c
 +++ b/host/crash.c
-@@ -141,6 +141,14 @@ static void Report(int signal, siginfo_t *info, void *context) {
+@@ -129,6 +129,20 @@ static void PrintBacktrace(void) {
+     }
+ }
+ 
++#if defined(__arm__)
++// dos-mister: names an address in the host or the module, or says it is the game's own ARM code
++static void Where(const char *label, unsigned long address) {
++    Dl_info where;
++    if (address >= 0x01ff0000ul && address < 0x03000000ul) {
++        fprintf(stderr, "  %s %08lx: the game's code\n", label, address);
++    } else if (dladdr((void *)address, &where) && where.dli_fname != NULL) {
++        fprintf(stderr, "  %s %08lx: %s %s+0x%lx\n", label, address, where.dli_fname,
++                where.dli_sname != NULL ? where.dli_sname : "?",
++                (unsigned long)(address - (uintptr_t)(where.dli_saddr != NULL ? where.dli_saddr : where.dli_fbase)));
++    }
++}
++#endif
++
+ static void Report(int signal, siginfo_t *info, void *context) {
+     // A VRAM access under a mapping still to be applied is no crash: applying it lets the access go ahead
+     if (signal == SIGSEGV && pc_vram_handle_fault((uintptr_t)info->si_addr)) {
+@@ -141,6 +155,16 @@ static void Report(int signal, siginfo_t *info, void *context) {
  #endif
      fprintf(stderr, "Crashed with signal %d (%s) at address %p. Backtrace, as object+offset:\n", signal,
              strsignal(signal), info->si_addr);
@@ -12,12 +33,14 @@ index 5523ea7..cfdfc4a 100644
 +        const mcontext_t *m = &((const ucontext_t *)context)->uc_mcontext;
 +        fprintf(stderr, "  pc %08lx lr %08lx sp %08lx cpsr %08lx r0 %08lx r1 %08lx r2 %08lx r3 %08lx\n", m->arm_pc,
 +                m->arm_lr, m->arm_sp, m->arm_cpsr, m->arm_r0, m->arm_r1, m->arm_r2, m->arm_r3);
++        Where("pc", m->arm_pc);
++        Where("lr", m->arm_lr);
 +    }
 +#endif
      PrintBacktrace();
      pc_lcd_report(stderr);
      _exit(128 + signal);
-@@ -150,13 +158,19 @@ static void Report(int signal, siginfo_t *info, void *context) {
+@@ -150,13 +174,19 @@ static void Report(int signal, siginfo_t *info, void *context) {
  // crash: the backtrace shows where the main thread, which runs the game, was when it was stopped
  static void Stop(int signal, siginfo_t *info, void *context) {
      (void)info;
@@ -564,3 +587,32 @@ index 0ffe018..b8e5099 100644
      if (sDevice == NULL) {
          return -1;
      }
+diff --git a/sdk/nitro/os/os_interrupt.c b/sdk/nitro/os/os_interrupt.c
+index 29585be..ca3884f 100644
+--- a/sdk/nitro/os/os_interrupt.c
++++ b/sdk/nitro/os/os_interrupt.c
+@@ -155,6 +155,16 @@ static u32 LowestBit(u32 bits) {
+ static void SwitchToReadyThread(void);
+ 
+ static void FinishHandler(void) {
++#if !defined(SDK_THREAD_INFINITY)
++    // NitroSDK before 3.0 (dos-mister: DoS): the threads waiting in OS_WaitIrq are bits of a mask, which the game's own
++    // OS_WakeupThread makes ready. With the IRQ depth raised it only asks for the switch, which comes below
++    if (OSi_IrqThreadQueue != 0) {
++        OSi_ThreadInfo.irqDepth++;
++        OS_WakeupThread(&OSi_IrqThreadQueue);
++        OSi_ThreadInfo.irqDepth--;
++        OSi_ThreadInfo.isNeedRescheduling = TRUE;
++    }
++#else
+     if (OSi_IrqThreadQueue.head != NULL) {
+         OSThread *thread = OSi_IrqThreadQueue.head;
+ 
+@@ -169,6 +179,7 @@ static void FinishHandler(void) {
+         OSi_IrqThreadQueue.head = OSi_IrqThreadQueue.tail = NULL;
+         OSi_ThreadInfo.isNeedRescheduling = TRUE;
+     }
++#endif
+     if (OSi_ThreadInfo.isNeedRescheduling) {
+         OSi_ThreadInfo.isNeedRescheduling = FALSE;
+         SwitchToReadyThread();

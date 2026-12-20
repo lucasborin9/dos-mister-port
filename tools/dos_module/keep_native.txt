@@ -14,3 +14,16 @@ WM_SetIndCallback
 WM_SetMPDataToPortEx
 memmove
 qsort
+
+# The C library (MSL): plain code that runs as the game's own, where the module's C library would only be faster. The
+# game's "vsnprintf" (0x0206F144) took other arguments than the C one, so none of these is patched
+memchr
+strlen
+vsnprintf
+
+# The SDK's printf family: the module's own (port/dos_module/dos_runtime.c) is only for the SDK layer's log lines; the
+# game's calls (OS_VSPrintf at 0x0205EF38 took other arguments) stay with the game's own
+OS_VSPrintf
+OS_VSNPrintf
+OS_SPrintf
+OS_SNPrintf

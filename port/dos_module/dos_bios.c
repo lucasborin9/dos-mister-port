@@ -111,3 +111,28 @@ void dos_ic_invalidate_all(void) {
 
 void dos_cache_nothing(void) {
 }
+
+// The GBA slot: CTRDG_Init asks the ARM7 for the cartridge's header and waits (PXI tag CTRDG), which NitroSDK-PC's
+// ARM7 has no service for. There is no cartridge, which is what the SDK's queries say when init never filled the
+// module info, so init does nothing
+void dos_ctrdg_init(void) {
+}
+
+// OS_Terminate: the game stops itself on an error it found; which code called it says what failed
+void OS_Terminate(void);
+
+void dos_os_terminate(void) {
+    static char line[64];
+    unsigned int from = (unsigned int)(PcAddress)__builtin_return_address(0);
+    const char *hex = "0123456789abcdef";
+    char *p = line;
+    for (const char *s = "dos: OS_Terminate called from 0x"; *s;) {
+        *p++ = *s++;
+    }
+    for (int i = 28; i >= 0; i -= 4) {
+        *p++ = hex[(from >> i) & 15];
+    }
+    *p = 0;
+    pc_host->log(line);
+    OS_Terminate();
+}

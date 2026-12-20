@@ -32,3 +32,12 @@ DC_StoreRange                       dos_cache_nothing
 DC_WaitWriteBufferEmpty             dos_cache_nothing
 
 # Found by running (crash reports name the address); unnamed in the decomp so far
+0x0206b628                          dos_ctrdg_init   # CTRDG_Init (M1 libalign "asm" match): waits on the ARM7's CTRDG service
+
+# The game's variables that NitroSDK-PC's SDK layer uses ("data NAME ADDRESS"), unnamed in the decomp
+data OSi_ThreadInfo                 0x0219a8c0   # OSi_RescheduleThread: +4 irqDepth, +8 current, +0x10 switchCallback
+data OSi_IrqThreadQueue             0x027c0024   # DTCM, woken by the game's IRQ thread switch (0x01FFE108)
+data OS_IRQTable                    0x027c0028   # DTCM, 22 handlers to the autoload's end (0x027C0080)
+
+# Logged on the way to the SDK layer's, to tell which check of the game's failed
+OS_Terminate                        dos_os_terminate

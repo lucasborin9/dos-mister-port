@@ -134,6 +134,12 @@
 0x02061304 OS_Terminate              # disables interrupts, halts forever
 0x02061318 OSi_CommonCallback        # PXI reset command 0x10, else OS_Terminate
 0x02063858 PXI_InitFifo              # IPCSYNC handshake with the ARM7, FIFO CNT 0xC408, 32 callbacks cleared (M4: 0x02063220, named by size alone, takes 3 args)
+0x020635e0 PXI_Init                  # jumps to PXI_InitFifo (M4)
+0x020637c4 PXI_IsCallbackReady       # reads the ARM7 ready flags at 0x027FFC04 (SDK 2.0 place); OS_InitReset waits on it (M4: M1 had FSi_SeekDirDirect)
+0x020637ec PXI_SetFifoRecvCallback   # sets the ARM9 ready flag at 0x027FFC00 with interrupts off (M4: M1 had FSi_StrNICmp)
+0x0205f8b0 OS_InitContext            # called from thread creation, no privileged instructions (M4)
+0x0205f914 OS_SaveContext            # mrs/msr, called once from OSi_RescheduleThread before the load (M4)
+0x0205f960 OS_LoadContext            # msr spsr then a return to the thread, called from OSi_RescheduleThread (M4; SIGILL native)
 # OS_thread.c (thread list linked at +0x68, priority at +0x70)
 0x0205f130 OSi_IdleThreadProc        # enables interrupts, halts in a loop; OS_InitThread's idle thread
 0x0205f144 OS_SetSwitchThreadCallback  # swaps the callback in the thread info
