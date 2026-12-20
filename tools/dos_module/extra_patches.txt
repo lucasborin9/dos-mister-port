@@ -41,3 +41,15 @@ data OS_IRQTable                    0x027c0028   # DTCM, 22 handlers to the auto
 
 # Logged on the way to the SDK layer's, to tell which check of the game's failed
 OS_Terminate                        dos_os_terminate
+
+# CP15 reads (privileged): what the hardware holds after NitroSDK's start
+OS_GetProtectionRegion1             dos_os_get_protection_region1
+
+# The GBA slot, empty: the header read and the cartridge test answer as for no cartridge
+0x0206b150                          dos_ctrdg_none   # reads the header from 0x08000000 for the CTRDG queries
+CTRDG_IsAgbCartridge                dos_ctrdg_none
+
+# The backup requests (SDK 2.0: 6 arguments, the request fixed in the function), to the layer's request
+0x020684e0                          dos_card_read_backup      # task func_02068690: DC_InvalidateRange, READ_BACKUP
+0x02068410                          dos_card_program_backup   # task func_020685b0: PROGRAM_BACKUP + VERIFY_BACKUP
+0x02067d7c                          CARD_WaitBackupAsync      # sleeps while busy (flag 4), returns result == success

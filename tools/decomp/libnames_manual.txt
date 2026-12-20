@@ -115,6 +115,8 @@
 0x0205eab8 OS_DisableIrqMask         # IE &= ~mask
 0x0205eb00 OS_EnableIrqMask          # IE |= mask
 0x0205eb38 OS_SetIrqMask             # IE = mask
+0x0205ec04 OS_GetIrqFunction         # one argument, returns the table entry (or the DMA/timer callback) of its lowest bit: M1 had OS_SetIrqFunction
+0x0205ec90 OS_SetIrqFunction         # stores the function in the table for each bit of the mask, DMA/timer bits in the callback info; PXI_InitFifo calls it (M1: OS_LockCartridge)
 0x0205eb6c OSi_EnterTimerCallback    # timer callback table, calls OS_EnableIrqMask
 0x0205ebb8 OSi_EnterDmaCallback      # DMA callback table, calls OS_EnableIrqMask
 # OS_thread.c
@@ -137,9 +139,25 @@
 0x020635e0 PXI_Init                  # jumps to PXI_InitFifo (M4)
 0x020637c4 PXI_IsCallbackReady       # reads the ARM7 ready flags at 0x027FFC04 (SDK 2.0 place); OS_InitReset waits on it (M4: M1 had FSi_SeekDirDirect)
 0x020637ec PXI_SetFifoRecvCallback   # sets the ARM9 ready flag at 0x027FFC00 with interrupts off (M4: M1 had FSi_StrNICmp)
+0x02063710 PXI_SendWordByFifo        # packs tag (5 bits), error bit, data << 6; FIFO full check on 0x04000184 bit 1, writes 0x04000188
 0x0205f8b0 OS_InitContext            # called from thread creation, no privileged instructions (M4)
 0x0205f914 OS_SaveContext            # mrs/msr, called once from OSi_RescheduleThread before the load (M4)
 0x0205f960 OS_LoadContext            # msr spsr then a return to the thread, called from OSi_RescheduleThread (M4; SIGILL native)
+# CARD (M4, from the block's call map; M1 had RTC names on the four wrappers and the lock cores as CARD_UnlockRom/CARD_LockBackup)
+0x02067d00 CARD_UnlockBackup         # tail jump to CARDi_UnlockResource
+0x02067d10 CARD_LockBackup           # tail jump to CARDi_LockResource
+0x02067d20 CARD_UnlockRom            # OSi_FreeCardBus, then CARDi_UnlockResource
+0x02067d40 CARD_LockRom              # CARDi_LockResource, then OSi_AllocateCardBus
+0x02067f20 CARDi_UnlockResource      # interrupts off, wakes the waiting thread, OS_Terminate on misuse
+0x02067fc4 CARDi_LockResource        # interrupts off, sleeps until free, OS_Terminate on misuse
+0x020687bc CARD_Init                 # starts the card task (0x02067e24), FIFO and pulled-out callbacks; called by FSi_InitRom
+0x02068850 CARDi_ReadRom             # the file system's ROM reads (FS 0x02065860), DMA, waits on the ARM7
+0x0206836c CARD_IdentifyBackup       # calls CARDi_IdentifyBackupCore
+# CP15 protection unit (M4, from the instructions: mcr/mrc p15 c1 and c6; M1 had OS_GetDTCMAddress on the region 1 setter)
+0x020609ec OS_EnableProtectionUnit   # c1 control, bit 0 set
+0x020609fc OS_DisableProtectionUnit  # c1 control, bit 0 cleared
+0x02060a0c OS_SetProtectionRegion1   # mcr p15, 0, r0, c6, c1, 0
+0x02060a14 OS_GetProtectionRegion1   # mrc p15, 0, r0, c6, c1, 0
 # OS_thread.c (thread list linked at +0x68, priority at +0x70)
 0x0205f130 OSi_IdleThreadProc        # enables interrupts, halts in a loop; OS_InitThread's idle thread
 0x0205f144 OS_SetSwitchThreadCallback  # swaps the callback in the thread info

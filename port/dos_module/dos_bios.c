@@ -136,3 +136,36 @@ void dos_os_terminate(void) {
     pc_host->log(line);
     OS_Terminate();
 }
+
+// CP15's protection region 1 as NitroSDK sets it at start: main RAM, 4 MiB, enabled. Games read it to widen it on a
+// development unit; the module's memory map has no regions, and the SDK layer's setters do nothing
+unsigned int dos_os_get_protection_region1(void) {
+    return 0x0200002bu;
+}
+
+// The GBA slot's queries: its header is never read (nothing is mapped at 0x08000000), so the module info stays as
+// zero, the SDK's answer for an empty slot
+unsigned int dos_ctrdg_none(void) {
+    return 0;
+}
+
+// DoS's SDK 2.0 backup requests, one function per request with the request fixed: (backup offset or memory, memory or
+// backup offset, length, callback, callback argument, async). The read sends READ_BACKUP; the write sends
+// PROGRAM_BACKUP then VERIFY_BACKUP for each 256-byte chunk (PXI commands 8 and 9 in func_020685b0). Both go to the SDK
+// layer's request, which works on the host's backup file
+typedef void (*DosCardCallback)(void *arg);
+int CARDi_RequestStreamCommand(u32 src, u32 dst, u32 len, DosCardCallback callback, void *arg, int async, int request,
+                               int retries, int mode);
+
+enum { DOS_CARD_REQ_READ_BACKUP = 6, DOS_CARD_REQ_PROGRAM_BACKUP = 8 };
+enum { DOS_CARD_MODE_RECV = 0, DOS_CARD_MODE_SEND_VERIFY = 2 };
+
+int dos_card_read_backup(u32 src, u32 dst, u32 len, DosCardCallback callback, void *arg, int async) {
+    return CARDi_RequestStreamCommand(src, dst, len, callback, arg, async, DOS_CARD_REQ_READ_BACKUP, 1,
+                                      DOS_CARD_MODE_RECV);
+}
+
+int dos_card_program_backup(u32 src, u32 dst, u32 len, DosCardCallback callback, void *arg, int async) {
+    return CARDi_RequestStreamCommand(src, dst, len, callback, arg, async, DOS_CARD_REQ_PROGRAM_BACKUP, 10,
+                                      DOS_CARD_MODE_SEND_VERIFY);
+}

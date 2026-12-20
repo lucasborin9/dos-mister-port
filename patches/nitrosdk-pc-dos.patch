@@ -587,6 +587,23 @@ index 0ffe018..b8e5099 100644
      if (sDevice == NULL) {
          return -1;
      }
+diff --git a/sdk/nitro/os/os_context.c b/sdk/nitro/os/os_context.c
+index 4254dec..64764ee 100644
+--- a/sdk/nitro/os/os_context.c
++++ b/sdk/nitro/os/os_context.c
+@@ -50,6 +50,12 @@ static ContextFiber *Find(OSContext *context) {
+ static void Start(void *arg) {
+     ContextFiber *entry = arg;
+ 
++#if !defined(SDK_THREAD_INFINITY)
++    // NitroSDK before 3.0 (dos-mister: DoS): OS_CreateThread writes the thread's argument and the function it returns
++    // to straight into the context's r0 and lr, with no OSi_SetContextCall
++    entry->arg = (void *)(uintptr_t)entry->context->r[0];
++    entry->returnTo = (void (*)(void))(uintptr_t)entry->context->lr;
++#endif
+     pc_os_set_cpsr_irq(entry->context->cpsr & 0x80);
+     entry->func(entry->arg);
+     if (entry->returnTo != NULL) {
 diff --git a/sdk/nitro/os/os_interrupt.c b/sdk/nitro/os/os_interrupt.c
 index 29585be..ca3884f 100644
 --- a/sdk/nitro/os/os_interrupt.c
