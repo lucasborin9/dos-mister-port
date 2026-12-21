@@ -25,7 +25,7 @@
 
 void *dos_gl_proc(const char *name);
 void dos_gl_swap(void);
-extern unsigned long long g_dos_gl_stats[4];
+extern unsigned long long g_dos_gl_stats[4], g_dos_gl_stencil_frames;
 
 // frame_state.c draws through the MiSTer's presenter; here main does it
 void dos_nsp_mister_draw(const uint32_t *software) { (void)software; }
@@ -239,6 +239,14 @@ int main(int argc, char **argv) {
            (double)g_g2gl_stats.spriteDecodes / (double)g_dos_gpu_times.frames,
            (double)g_g2gl_stats.draws / (double)g_dos_gpu_times.frames,
            (double)g_dos_gl_stats[1] / (double)g_dos_gpu_times.frames);
+    int stencil = 0;
+    void (*getInteger)(unsigned, int *);
+    *(void **)&getInteger = dos_gl_proc("glGetIntegerv");
+    if (getInteger != NULL) {
+        getInteger(0x0D57, &stencil); // GL_STENCIL_BITS
+    }
+    printf("  %d stencil bits; %llu 3D pictures with translucent polygons of one ID over each other\n", stencil,
+           g_dos_gl_stencil_frames);
     printf("  worst:");
     for (int i = 0; i < worst && i < count; i++) {
         printf(" %u %s %.2f%%", scores[i].frame, scores[i].screen ? "bottom" : "top", scores[i].off * 100.0 / 49152);

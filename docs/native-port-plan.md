@@ -393,6 +393,15 @@ replay, but uneven: some frames come late, and it can feel uneven at 60 too. The
 - The DS clock's steps up to 8 ms take no 64-bit division.
 - Checked over 6,500 and 7,000 frames of two recorded runs: the same textures, vertices and draws, and the same sound.
 
+**Sixth MiSTer run** (2026-12-21): 59.9 frames/s over 20,000 frames of play, 152 of them late; the user finds the speed
+all right but for drops in the first boss. In the replay's heavy rooms the drawing is what makes frames late (15-25 ms).
+Reported: an enemy that blinks can't be seen. Not found yet. Two recorded runs, two frames of every 12 to 16, have the
+GPU's and the software picture show the same enemies, so it is either only on the MiSTer, or wrong in both. Found on the way:
+- Fog is not drawn by the GPU, and some castle rooms use it (DISP3DCNT 0x0399): the walls there come out too bright.
+- Translucent 3D over the 2D background comes out somewhat stronger than in software (trails, the tornado enemy).
+- Texture memory doesn't change between a frame's first line and its end (three runs, every frame), so taking it at the
+  end is right. DoS always asks for the manual order of translucent polygons.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
