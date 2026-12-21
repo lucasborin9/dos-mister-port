@@ -496,22 +496,8 @@ static void DumpSplit(const DosMisterSplit *split) {
             split->screen, split->fade3d);
 }
 
-bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bottom, int bottom_width) {
-    static double since, spent;
-    static int frames;
-    static uint32_t buttonsSeen;
-    static char padName[64];
-    if (sState != 1) {
-        return false;
-    }
-    double t0 = Now();
-    int padCount = 0;
-    buttonsSeen |= Controls(&padCount, padName, sizeof padName);
-
-    const uint32_t *src[2] = {top, bottom};
-    const int widths[2] = {top_width, bottom_width};
-    Rect rect[2] = {{0}, {0}};
-    bool shown[2] = {false, false};
+// Where the screens go now
+static void Place(Rect rect[2], bool shown[2]) {
     const int main = sMain, second = sMain ^ 1;
     Layout layout = sShowSecond ? sLayout : L_TOP; // L_TOP here: the main screen alone
     if (sShowSecond && (sLayout == L_TOP || sLayout == L_BOTTOM)) {
@@ -548,6 +534,46 @@ bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bott
         break;
     }
     }
+}
+
+int dos_mister_begin(DosMisterPlace places[2]) {
+    int pads = 0;
+    char name[64];
+    Controls(&pads, name, sizeof name);
+    Rect rect[2] = {{0}, {0}};
+    bool shown[2] = {false, false};
+    Place(rect, shown);
+    int count = 0;
+    // The big screen first, the small one over it
+    for (int i = 0; i < 2; i++) {
+        const int s = sMain ^ i;
+        if (shown[s]) {
+            places[count++] = (DosMisterPlace){s, rect[s].x, rect[s].y, rect[s].w, rect[s].h};
+        }
+    }
+    return count;
+}
+
+void dos_mister_end(void) { pnd_swap(); }
+
+bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bottom, int bottom_width) {
+    static double since, spent;
+    static int frames;
+    static uint32_t buttonsSeen;
+    static char padName[64];
+    if (sState != 1) {
+        return false;
+    }
+    double t0 = Now();
+    int padCount = 0;
+    buttonsSeen |= Controls(&padCount, padName, sizeof padName);
+
+    const uint32_t *src[2] = {top, bottom};
+    const int widths[2] = {top_width, bottom_width};
+    Rect rect[2] = {{0}, {0}};
+    bool shown[2] = {false, false};
+    Place(rect, shown);
+    const int main = sMain, second = sMain ^ 1;
 
     // Engine A's screen, split around the 3D layer, when the 3D layer is on the GPU
     unsigned front = dos_gpu2d_front_index() & 1;

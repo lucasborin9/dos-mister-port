@@ -215,17 +215,61 @@ index 18084a3..805bfbc 100644
 +    return sFibers[fiber - 1].context.uc_mcontext.arm_sp;
 +}
 +#endif
+diff --git a/host/gpu2d.c b/host/gpu2d.c
+index bff9b57..cd67e5b 100644
+--- a/host/gpu2d.c
++++ b/host/gpu2d.c
+@@ -1692,6 +1692,11 @@ void pc_gpu2d_frame_start(void) {
+     }
+ }
+ 
++#if defined(DOS_MISTER)
++// dos-mister: the GPU draws this engine's screen after the frame's last line (port/nsp_mister/gpu_frame.c)
++bool dos_gpu_frame_has(int engine);
++#endif
++
+ void pc_gpu2d_render_line(int y) {
+     uint16_t powcnt = REG_POWCNT;
+     PcScreen screenA = ScreenA();
+@@ -1733,6 +1738,13 @@ void pc_gpu2d_render_line(int y) {
+             pc_gpu2d_interp_line(e, y, &info);
+             drawn.oam = pc_gpu2d_interp_oam(e, engine->oam);
+         }
++#if defined(DOS_MISTER)
++        if (dos_gpu_frame_has(e)) {
++            StepRef(engine, 2);
++            StepRef(engine, 3);
++            continue;
++        }
++#endif
+         if (on) {
+             DrawLine(&drawn, y, row, out);
+         } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..8e10468 100644
+index a4eb51e..6e9ee85 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
-@@ -173,7 +173,11 @@ void pc_gpu3d_init(void) {
+@@ -169,11 +169,25 @@ static void ResetEngine(void) {
+     sSwapParam = 0;
+ }
+ 
++#if defined(DOS_MISTER)
++const Gpu3dRenderer *dos_nsp_mister_renderer(void);
++#endif
++
+ void pc_gpu3d_init(void) {
      InitParamCounts();
      ResetEngine();
      pc_gpu3d_interp_init();
 -    sRenderer = pc_video_gpu() ? pc_gpu3d_gpu_init() : NULL;
 +    // dos-mister: NITROSDK_PC_RENDERER=gl draws on a fixed-function OpenGL GPU (Pinedra on the MiSTer)
 +    const char *dosRenderer = SDL_getenv("NITROSDK_PC_RENDERER");
++#if defined(DOS_MISTER)
++    // On the MiSTer the GPU draws whole frames, 2D and 3D (port/nsp_mister/gpu_frame.c)
++    if ((sRenderer = dos_nsp_mister_renderer()) != NULL) {
++        return;
++    }
++#endif
 +    sRenderer = dosRenderer && SDL_strcmp(dosRenderer, "gl") == 0 ? pc_gpu3d_gl_init()
 +                : pc_video_gpu()                                  ? pc_gpu3d_gpu_init()
 +                                                                  : NULL;
@@ -648,6 +692,51 @@ index 127c985..856a94e 100644
  }
  
  uint16_t pc_input_keyinput(void) {
+diff --git a/host/lcd.c b/host/lcd.c
+index 320187e..1b32f91 100644
+--- a/host/lcd.c
++++ b/host/lcd.c
+@@ -324,6 +324,13 @@ void pc_lcd_init(void) {
+     OpenPaceLog();
+ }
+ 
++#if defined(DOS_MISTER)
++// dos-mister: the registers of each line, for the GPU to draw the frame from (port/nsp_mister/frame_state.c)
++void dos_frame_start(void);
++void dos_frame_line(int y);
++void dos_frame_end(const uint32_t *software);
++#endif
++
+ // The start of vblank: the frame is shown, and the host's work for it done. Returns the interrupts it requests
+ static uint32_t StartVblank(void) {
+     *VBLANK_COUNT += 1;
+@@ -369,6 +376,9 @@ static uint32_t StartLine(uint64_t absolute) {
+         // The 3D frame the last vblank began is shown from this frame on
+         pc_gpu3d_finish();
+         pc_gpu2d_frame_start();
++#if defined(DOS_MISTER)
++        dos_frame_start();
++#endif
+     }
+     if (line >= DISPLAY_DMA_FIRST_LINE && line <= DISPLAY_DMA_LAST_LINE) {
+         pc_dma_start(PC_DMA_DISPLAY_START);
+@@ -378,10 +388,16 @@ static uint32_t StartLine(uint64_t absolute) {
+     if (line < VISIBLE_LINES) {
+         pc_gpu2d_display_fifo_line_start();
+         pc_dma_display_fifo_line();
++#if defined(DOS_MISTER)
++        dos_frame_line((int)line);
++#endif
+         pc_gpu2d_render_line((int)line);
+     }
+     if (line == VISIBLE_LINES - 1) {
+         pc_gpu2d_frame_end();
++#if defined(DOS_MISTER)
++        dos_frame_end(pc_video_framebuffer(PC_SCREEN_TOP));
++#endif
+     }
+     if (line == VISIBLE_LINES) {
+         pc_dma_stop(PC_DMA_MAIN_MEMORY_DISPLAY);
 diff --git a/host/memmap.c b/host/memmap.c
 index 406f6a4..8162b51 100644
 --- a/host/memmap.c
@@ -856,7 +945,7 @@ index cbf81bb..5b37a5d 100644
              int queued = SDL_GetAudioStreamQueued(sStream);
              // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
 diff --git a/host/video.c b/host/video.c
-index 0ffe018..b8e5099 100644
+index 0ffe018..55292d4 100644
 --- a/host/video.c
 +++ b/host/video.c
 @@ -60,6 +60,12 @@ static SDL_GPUGraphicsPipeline *sMenuPipeline;
@@ -880,7 +969,7 @@ index 0ffe018..b8e5099 100644
 +    if (dos_nsp_mister_active()) {
 +        pc_layout_init(false);
 +        pc_layout_init_widescreen(false);
-+        SDL_Log("dos-mister: the screens go to Pinedra; the 3D engine renders in software");
++        SDL_Log("dos-mister: the screens go to Pinedra");
 +        return true;
 +    }
 +#endif

@@ -4,12 +4,14 @@
 // (port/mister/mister_present.c: Pinedra GL, HDMI/CRT layouts, the MiSTer's controller as an SDL virtual gamepad),
 // and its mixed sound to /dev/MrAudio through the same file. NitroSDK-PC's host calls these from video.c and sound.c
 // when built with -DDOS_MISTER (patches/nitrosdk-pc-dos.patch). Turned on by DOS_MISTER_PINEDRA=1.
-#include "../mister/mister_present.h"
+#include "gpu_frame.h"
+#include "mister_present.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <time.h>
@@ -62,40 +64,111 @@ static double Seconds(struct timeval t) {
     return (double)t.tv_sec + (double)t.tv_usec / 1e6;
 }
 
-// Every 5 seconds: the DS frames that passed, those shown, and the process's CPU time on all threads
-static void LogSpeed(const uint32_t *frame) {
-    static double last, lastCpu;
-    static unsigned int lastFrames, shown;
+static double Wall(void) {
     struct timespec now;
-    struct rusage use;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    double t = (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+}
+
+static bool sGpuFrames; // the GPU draws the frames (gpu_frame.c)
+static double sSwapped; // seconds spent in Pinedra's swap
+
+// Every 5 seconds: the DS frames that passed, those shown, and the process's CPU time on all threads; with the GPU
+// drawing, where the frames' time went, else how much of each screen isn't black
+static void LogSpeed(const uint32_t *frame) {
+    static double last, lastCpu, lastSwapped;
+    static unsigned int lastFrames, shown;
+    static DosGpuTimes was;
+    static G2glStats was2d;
+    struct rusage use;
+    double t = Wall();
     shown++;
     if (last != 0 && t - last < 5) {
         return;
     }
     getrusage(RUSAGE_SELF, &use);
-    // How much of each screen isn't black, to tell a game that draws nothing from a picture that gets lost
-    int lit[2] = {0, 0};
-    for (int i = 0; i < DS_W * DS_H * 2; i++) {
-        lit[i >= DS_W * DS_H] += (frame[i] & 0xffffffu) != 0;
-    }
     double cpu = Seconds(use.ru_utime) + Seconds(use.ru_stime);
     unsigned int frames = pc_lcd_frame_count();
     if (last != 0) {
-        fprintf(stderr, "[dos-speed] frame %u: %.1f DS frames/s, %.1f shown/s, %.1f ms CPU per shown frame, lit "
-                        "%d%% %d%%\n", frames,
-                (frames - lastFrames) / (t - last), shown / (t - last), (cpu - lastCpu) * 1000 / shown,
-                lit[0] * 100 / (DS_W * DS_H), lit[1] * 100 / (DS_W * DS_H));
+        const double n = shown;
+        fprintf(stderr, "[dos-speed] frame %u: %.1f DS frames/s, %.1f shown/s, %.1f ms CPU per shown frame", frames,
+                (frames - lastFrames) / (t - last), n / (t - last), (cpu - lastCpu) * 1000 / n);
+        if (sGpuFrames) {
+            const DosGpuTimes *g = &g_dos_gpu_times;
+            const G2glStats *d = &g_g2gl_stats;
+            fprintf(stderr, "; of it 2D %.2f 3D %.2f plan %.2f, swap %.2f ms; %.1f tiles %.1f pages %.1f sprites decoded "
+                            "a frame, software A %llu B %llu\n",
+                    (g->draw2d - was.draw2d) * 1000 / n, (g->draw3d - was.draw3d) * 1000 / n,
+                    (g->plan - was.plan) * 1000 / n, (sSwapped - lastSwapped) * 1000 / n,
+                    (double)(d->tileDecodes - was2d.tileDecodes) / n, (double)(d->pageUploads - was2d.pageUploads) / n,
+                    (double)(d->spriteDecodes - was2d.spriteDecodes) / n, g->software[0] - was.software[0],
+                    g->software[1] - was.software[1]);
+        } else {
+            int lit[2] = {0, 0};
+            for (int i = 0; i < DS_W * DS_H * 2; i++) {
+                lit[i >= DS_W * DS_H] += (frame[i] & 0xffffffu) != 0;
+            }
+            fprintf(stderr, ", lit %d%% %d%%\n", lit[0] * 100 / (DS_W * DS_H), lit[1] * 100 / (DS_W * DS_H));
+        }
     }
+    was = g_dos_gpu_times;
+    was2d = g_g2gl_stats;
+    lastSwapped = sSwapped;
     last = t;
     lastCpu = cpu;
     lastFrames = frames;
     shown = 0;
 }
 
+// DOS_NSP_FAKE_DISPLAY=gpu: the frames go through the GPU's code with OpenGL calls that do nothing
+static uintptr_t NoGl(void) { return 0; }
+static void NoGenTextures(int n, unsigned *names) {
+    static unsigned last;
+    while (n-- > 0) {
+        *names++ = ++last;
+    }
+}
+static void *FakeGl(const char *name) {
+    return strcmp(name, "glGenTextures") == 0 ? (void *)NoGenTextures : (void *)NoGl;
+}
+static bool FakeGpu(void) { return Fake() && strcmp(getenv("DOS_NSP_FAKE_DISPLAY"), "gpu") == 0; }
+
+// The 3D engine's renderer when the GPU draws the frames: on the MiSTer unless DOS_GPU=0. NULL keeps the host's own
+const struct Gpu3dRenderer *dos_nsp_mister_renderer(void) {
+    const char *want = getenv("DOS_GPU");
+    if ((want != NULL && strcmp(want, "0") == 0) || !(FakeGpu() || (!Fake() && dos_mister_present_active()))) {
+        return NULL;
+    }
+    const struct Gpu3dRenderer *renderer = dos_gpu_frame_open(FakeGpu() ? FakeGl : dos_mister_gl_proc);
+    sGpuFrames = renderer != NULL;
+    fprintf(stderr, "dos-mister: the frames are drawn %s\n", sGpuFrames ? "by the GPU" : "in software");
+    return renderer;
+}
+
+// After a frame's last line
+void dos_nsp_mister_draw(const uint32_t *software) {
+    if (!sGpuFrames) {
+        return;
+    }
+    DosMisterPlace at[2] = {{1, 0, 0, 640, 480}, {0, 472, 8, 160, 120}};
+    DosPlace places[2];
+    const int count = FakeGpu() ? 2 : dos_mister_begin(at);
+    for (int i = 0; i < count; i++) {
+        places[i] = (DosPlace){at[i].screen, {at[i].x, at[i].y, at[i].w, at[i].h}};
+    }
+    dos_gpu_frame_draw(places, count, software);
+}
+
 void dos_nsp_mister_present(const uint32_t *frame) {
     LogSpeed(frame);
+    if (sGpuFrames) {
+        const double t0 = Wall();
+        if (!FakeGpu()) {
+            dos_mister_end();
+        }
+        sSwapped += Wall() - t0;
+        return;
+    }
     if (Fake()) {
         // The frame's sum says whether anything is drawn; the first frame takes as long as Pinedra's start does
         static unsigned int count;
@@ -134,8 +207,7 @@ unsigned dos_gpu2d_front_index(void) {
 void dos_io_save_tick(void) {
 }
 
-// The presenter's GL 3D layer (port/mister/mister_3d.c) stays off in M2: NitroSDK-PC's 3D engine renders into the
-// frame in software. The GL renderer comes back through the host's own hook (NITROSDK_PC_RENDERER=gl) at M6.
+// The recomp's GL 3D layer (port/mister/mister_3d.c) stays off: gpu_frame.c draws the 3D engine's polygons.
 bool dos_mister_3d_active(void) {
     return false;
 }

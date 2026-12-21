@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 void dos_gl3d_set_composite(int on);
+void dos_gl3d_set_view(float x, float y, float kx, float ky, const int box[4]);
 void *dos_gl_proc(const char *name);
 void dos_gl_swap(void);
 int dos_gl_scale(void);
@@ -110,30 +111,25 @@ static void set_regs(int e, const G2capRegs *r) {
     g->bldcnt = r->bldcnt;
     g->bldalpha = r->bldalpha;
     g->evy = r->evy;
+    // win: WIN0H, WIN1H, WIN0V, WIN1V, WININ, WINOUT
+    memcpy(g->winh, r->win, 4);
+    memcpy(g->winv, r->win + 4, 4);
+    memcpy(&g->winin, r->win + 8, 2);
+    memcpy(&g->winout, r->win + 10, 2);
     g->masterBright = r->master_bright;
 }
 
 static void apply_chunk(unsigned region, uint32_t off, const uint8_t *data) {
-    static const struct { uint8_t *mem; uint32_t size; int engine, kind; } R[10] = {
-        {sBgA, sizeof sBgA, 0, G2GL_BG},           {sBgB, sizeof sBgB, 1, G2GL_BG},
-        {sObjA, sizeof sObjA, 0, G2GL_OBJ},        {sObjB, sizeof sObjB, 1, G2GL_OBJ},
-        {sBgExt[0], 0x8000, 0, G2GL_BGEXT},        {sBgExt[1], 0x8000, 1, G2GL_BGEXT},
-        {sObjExt[0], 0x2000, 0, G2GL_OBJEXT},      {sObjExt[1], 0x2000, 1, G2GL_OBJEXT},
-        {sPal, sizeof sPal, -1, G2GL_PAL},         {sOam, sizeof sOam, -1, G2GL_OAM},
+    static const struct { uint8_t *mem; uint32_t size; } R[10] = {
+        {sBgA, sizeof sBgA}, {sBgB, sizeof sBgB}, {sObjA, sizeof sObjA}, {sObjB, sizeof sObjB},
+        {sBgExt[0], 0x8000}, {sBgExt[1], 0x8000}, {sObjExt[0], 0x2000}, {sObjExt[1], 0x2000},
+        {sPal, sizeof sPal}, {sOam, sizeof sOam},
     };
     if (region >= 10 || off + G2CHUNK > R[region].size) {
         fprintf(stderr, "bad chunk %u at %u\n", region, off);
         exit(1);
     }
     memcpy(R[region].mem + off, data, G2CHUNK);
-    for (uint32_t o = off; o < off + G2CHUNK;) {
-        // Palette and OAM: 1 KiB per engine
-        int engine = R[region].engine >= 0 ? R[region].engine : (int)(o >> 10);
-        uint32_t local = R[region].engine >= 0 ? o : (o & 0x3ff);
-        uint32_t n = R[region].engine >= 0 ? G2CHUNK : 0x400 - local;
-        g2gl_dirty(engine, R[region].kind, local, n);
-        o += n;
-    }
 }
 
 typedef struct G2Frame {
@@ -306,8 +302,11 @@ static int next_gx_frame(Stream *s) {
 
 static double sT3d;
 static int sDrew3d;
-static void draw3d(void *ctx) {
+static void draw3d(void *ctx, const G2glRect *rect, const int box[4], int shift) {
     (void)ctx;
+    if (rect != NULL) {
+        dos_gl3d_set_view(rect->x - (float)shift * rect->w / 256, rect->y, rect->w / 256, rect->h / 192, box);
+    }
     sDrew3d = 1;
     double t = now();
     pc_gpu3d_vblank();
@@ -411,10 +410,10 @@ int main(int argc, char **argv) {
         tGeom += t1 - t0;
         t3dBefore = sT3d;
         sDrew3d = 0;
-        g2gl_draw(0, &sE[0], 0, 0, scale, gxReady ? draw3d : NULL, NULL);
-        g2gl_draw(1, &sE[1], bx, by, 1, NULL, NULL);
+        g2gl_draw(0, &sE[0], &(G2glRect){0, 0, 256 * scale, 192 * scale}, 0, 192, gxReady ? draw3d : NULL, NULL);
+        g2gl_draw(1, &sE[1], &(G2glRect){bx, by, 256, 192}, 0, 192, NULL, NULL);
         if (gxReady && !sDrew3d) {
-            draw3d(NULL); // 3D off this frame: its render still runs, into a screen the next frame clears
+            draw3d(NULL, NULL, NULL, 0); // 3D off this frame: its render still runs, into a screen the next frame clears
             no3d++;
         }
         double t2 = now();
@@ -465,9 +464,9 @@ int main(int argc, char **argv) {
            "swap %.3f ms; whole frame %.2f ms avg, %.2f ms max\n",
            (tIssue - sT3d) * 1e3 / n, tIssue2dMax * 1e3, sT3d * 1e3 / n, tGeom * 1e3 / n, tSwap * 1e3 / n,
            tWall * 1e3 / n, tFrameMax * 1e3);
-    printf("2D per frame: %.1f sprites, %.1f draws; layer decodes %llu, sprite decodes %llu (%.2f ms in all); "
+    printf("2D per frame: %.1f sprites, %.1f draws; tile decodes %llu, sprite decodes %llu (%.2f ms in all); "
            "unsupported %llu\n",
-           g_g2gl_stats.sprites / n, g_g2gl_stats.draws / n, g_g2gl_stats.layerDecodes, g_g2gl_stats.spriteDecodes,
+           g_g2gl_stats.sprites / n, g_g2gl_stats.draws / n, g_g2gl_stats.tileDecodes, g_g2gl_stats.spriteDecodes,
            g_g2gl_stats.decodeSeconds * 1e3, g_g2gl_stats.unsupported);
     if (g_dos_gl_stats[0])
         printf("3D per frame: %.0f draws, %.0f polygons\n", g_dos_gl_stats[1] / n, g_dos_gl_stats[2] / n);

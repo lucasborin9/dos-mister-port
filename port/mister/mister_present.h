@@ -17,6 +17,16 @@ bool dos_mister_present_active(void);
 // asked for. False when the GPU is not there.
 bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bottom, int bottom_width);
 
+// The same for a frame that the caller draws itself in the open GL context: dos_mister_begin reads the controller and
+// says where the screens go now (0 top, 1 bottom; window pixels from the top left), in drawing order, and
+// dos_mister_end shows what was drawn.
+typedef struct DosMisterPlace {
+    int screen;
+    float x, y, w, h;
+} DosMisterPlace;
+int dos_mister_begin(DosMisterPlace places[2]);
+void dos_mister_end(void);
+
 // A GL entry point of the open driver (for port/mister/mister_3d.c).
 void *dos_mister_gl_proc(const char *name);
 

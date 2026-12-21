@@ -78,6 +78,11 @@ enum {
     K_ONE_MINUS_SRC_ALPHA = 0x0303,
     K_CULL_FACE = 0x0B44,
     K_DEPTH_TEST = 0x0B71,
+    K_STENCIL_TEST = 0x0B90,
+    K_NOTEQUAL = 0x0205,
+    K_KEEP = 0x1E00,
+    K_REPLACE = 0x1E01,
+    K_STENCIL_BUFFER_BIT = 0x0400,
     K_ALPHA_TEST = 0x0BC0,
     K_DITHER = 0x0BD0,
     K_BLEND = 0x0BE2,
@@ -126,6 +131,9 @@ enum {
     X(void, Enable, (unsigned))                                                                                       \
     X(void, Disable, (unsigned))                                                                                      \
     X(void, DepthFunc, (unsigned))                                                                                    \
+    X(void, StencilFunc, (unsigned, int, unsigned))                                                                   \
+    X(void, StencilOp, (unsigned, unsigned, unsigned))                                                                \
+    X(void, ClearStencil, (int))                                                                                      \
     X(void, DepthMask, (unsigned char))                                                                               \
     X(void, BlendFunc, (unsigned, unsigned))                                                                          \
     X(void, AlphaFunc, (unsigned, float))                                                                             \
@@ -160,6 +168,10 @@ static bool sReadback = true;
 
 static void *sLib;
 static bool sComposite;
+// In composite mode: where the DS's screen goes in the window, its scale, and the scissor box
+static float sViewX, sViewY, sViewKx = 1.0f, sViewKy = 1.0f;
+static int sViewBox[4];
+static void *(*sAdopted)(const char *); // the GL calls of a context another file opened (dos_gl_adopt)
 
 static void *GetPinedra(void *lib, const char *name) {
     static void *(*proc)(const char *);
@@ -210,6 +222,7 @@ static bool OpenSdl(void) {
     }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     const char *show = getenv("DOS_GL_SHOW");
@@ -450,6 +463,7 @@ static uint32_t sDecoded[1024 * 1024];
 // Stats for the replay (dos-mister): frames, batches, polygons, uploads, seconds issuing
 unsigned long long g_dos_gl_stats[4];
 double g_dos_gl_issue_seconds;
+unsigned long long g_dos_gl_stencil_frames;
 int g_dos_gl_ready; // set once a context is open
 
 static void FlushCache(void) {
@@ -461,6 +475,8 @@ static void FlushCache(void) {
     memset(sCache, 0, sizeof sCache);
     sCacheUsed = 0;
 }
+
+static void FlushBatch(void);
 
 static int Wrap(bool repeat, bool flip) { return !repeat ? K_CLAMP_TO_EDGE : flip ? K_MIRRORED_REPEAT : K_REPEAT; }
 
@@ -492,6 +508,7 @@ static unsigned TextureFor(uint32_t param, uint32_t paletteBase) {
     e->hash = hash;
     e->checkedFrame = sFrame;
     Decode(&t, sDecoded);
+    FlushBatch(); // the polygons waiting to be drawn take the texture bound now
     gl_BindTexture(K_TEXTURE_2D, e->name);
     // The filters before the image, so that the upload takes the driver's short way
     gl_TexParameteri(K_TEXTURE_2D, K_TEXTURE_MIN_FILTER, K_NEAREST);
@@ -518,6 +535,7 @@ static uint16_t sIndices[MAX_INDICES];
 typedef struct DrawState {
     unsigned texture; // 0: untextured
     int env;
+    int stencil; // a translucent polygon's ID and 1, where one may lie over another of the same ID; 0 without
     bool blend, depthWrite, depthEqual;
 } DrawState;
 
@@ -541,6 +559,17 @@ static void ApplyState(const DrawState *s) {
     }
     if (!sStateValid || s->blend != sState.blend) {
         (s->blend ? gl_Enable : gl_Disable)(K_BLEND);
+    }
+    if (!sStateValid || s->stencil != sState.stencil) {
+        if (s->stencil == 0) {
+            gl_Disable(K_STENCIL_TEST);
+        } else {
+            if (!sStateValid || sState.stencil == 0) {
+                gl_Enable(K_STENCIL_TEST);
+                gl_StencilOp(K_KEEP, K_KEEP, K_REPLACE);
+            }
+            gl_StencilFunc(K_NOTEQUAL, s->stencil, 0xff);
+        }
     }
     if (!sStateValid || s->depthWrite != sState.depthWrite) {
         gl_DepthMask(s->depthWrite);
@@ -569,6 +598,36 @@ static float TopY(const Gpu3dPolygon *p) {
     return y;
 }
 
+// The DS draws no translucent pixel over another of the same polygon ID. Only where such polygons overlap does that
+// take a stencil test; most frames have none
+static bool sSameIdOverlaps;
+
+static bool SameIdOverlaps(const Gpu3dPolygonList *list, const int *order, int count) {
+    enum { MOST = 512 };
+    static float box[MOST][4];
+    count = SDL_min(count, MOST);
+    for (int i = 0; i < count; i++) {
+        const Gpu3dPolygon *p = &list->polygons[order[i]];
+        float *b = box[i];
+        b[0] = b[2] = p->vertices[0].x;
+        b[1] = b[3] = p->vertices[0].y;
+        for (int k = 1; k < p->vertexCount; k++) {
+            b[0] = SDL_min(b[0], p->vertices[k].x);
+            b[1] = SDL_min(b[1], p->vertices[k].y);
+            b[2] = SDL_max(b[2], p->vertices[k].x);
+            b[3] = SDL_max(b[3], p->vertices[k].y);
+        }
+        for (int j = 0; j < i; j++) {
+            // More than half a pixel, as neighbours share their edges
+            if ((((list->polygons[order[j]].attr ^ p->attr) >> 24) & 63) == 0 && box[j][0] + 0.5f < b[2] &&
+                b[0] + 0.5f < box[j][2] && box[j][1] + 0.5f < b[3] && b[1] + 0.5f < box[j][3]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
     uint32_t attr = p->attr;
     int mode = ATTR_MODE(attr);
@@ -581,6 +640,7 @@ static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
     DrawState s = {
         .texture = textured ? TextureFor(p->texImage, p->paletteBase) : 0,
         .env = mode == 1 ? K_DECAL : K_MODULATE,
+        .stencil = p->translucent && sSameIdOverlaps ? (int)((attr >> 24) & 63) + 1 : 0,
         .blend = p->translucent && (cnt & DISP3DCNT_ALPHA_BLEND),
         .depthWrite = !p->translucent || (attr & ATTR_DEPTH_WRITE_TRANSLUCENT),
         .depthEqual = (attr & ATTR_DEPTH_EQUAL) != 0,
@@ -592,15 +652,16 @@ static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
     TexInfo t = InfoOf(p->texImage, p->paletteBase);
     float invW = 1.0f / (float)t.width, invH = 1.0f / (float)t.height;
     int alpha5 = ATTR_ALPHA(attr) == 0 ? 31 : ATTR_ALPHA(attr);
-    uint8_t a8 = (uint8_t)((alpha5 * 255 + 15) / 31);
-    const float scale = (float)sScale;
+    uint8_t a8 = (uint8_t)(alpha5 * 8 + 7); // the DS blends by (alpha + 1) / 32
     int first = sVertexCount;
     for (int k = 0; k < p->vertexCount; k++) {
         const Gpu3dVertex *v = &p->vertices[k];
         GlVertex *o = &sVertices[sVertexCount++];
         float w = v->w > 1e-6f ? v->w : 1e-6f;
         float depth = wBuffer ? w / (w + 1.0f) : v->z * (1.0f / 16777216.0f);
-        float x = v->x * scale, y = v->y * scale;
+        // A polygon a little out of the view's depth still shows on the DS
+        depth = SDL_clamp(depth, 0.0f, 1.0f);
+        float x = sViewX + v->x * sViewKx, y = sViewY + v->y * sViewKy;
         if (sWindowVertices) {
             o->x = x;
             o->y = y;
@@ -635,7 +696,7 @@ static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
     g_dos_gl_stats[2]++;
 }
 
-static void Begin(void) {
+static void SetMatrices(void) {
     gl_Viewport(0, 0, WINDOW_W, WINDOW_H);
     if (!sWindowVertices) {
         // Pixels from the top left, depth 0 to 1, from clip coordinates (x w, y w, z w, w)
@@ -647,6 +708,10 @@ static void Begin(void) {
         gl_MatrixMode(K_MODELVIEW);
         gl_LoadIdentity();
     }
+}
+
+static void Begin(void) {
+    SetMatrices();
     gl_Disable(K_CULL_FACE);
     gl_Disable(K_DITHER);
     gl_Disable(K_SCISSOR_TEST);
@@ -664,9 +729,8 @@ static void Begin(void) {
     gl_ClearDepth(clearDepth);
     if (sComposite) {
         gl_Enable(K_SCISSOR_TEST);
-        gl_Scissor(0, WINDOW_H - HEIGHT * sScale, WIDTH * sScale, HEIGHT * sScale);
+        gl_Scissor(sViewBox[0], sViewBox[1], sViewBox[2], sViewBox[3]);
         gl_Clear(((clear >> 16) & 31) ? K_COLOR_BUFFER_BIT | K_DEPTH_BUFFER_BIT : K_DEPTH_BUFFER_BIT);
-        gl_Disable(K_SCISSOR_TEST);
         // The 2D renderer sets its own arrays between renders
         gl_VertexPointer(4, K_FLOAT, sizeof(GlVertex), &sVertices[0].x);
         gl_TexCoordPointer(2, K_FLOAT, sizeof(GlVertex), &sVertices[0].s);
@@ -712,10 +776,21 @@ static void DrawList(const Gpu3dPolygonList *list) {
             top[j + 1] = y;
         }
     }
+    sSameIdOverlaps = SameIdOverlaps(list, order, translucent);
+    if (sSameIdOverlaps) {
+        FlushBatch();
+        gl_ClearStencil(0);
+        gl_Clear(K_STENCIL_BUFFER_BIT);
+    }
     for (int i = 0; i < translucent; i++) {
         AddPolygon(&list->polygons[order[i]], list->wBuffer);
     }
     FlushBatch();
+    if (sSameIdOverlaps) {
+        gl_Disable(K_STENCIL_TEST);
+        sSameIdOverlaps = false;
+        g_dos_gl_stencil_frames++;
+    }
 }
 
 // ---- The renderer --------------------------------------------------------------------------------------------
@@ -791,8 +866,30 @@ static const Gpu3dRenderer sGl = {GlRender, GlRenderAgain, GlFinish, GlLine};
 
 // ---- Shared with the 2D renderer (port/gl2d) -------------------------------------------------------------------
 void dos_gl3d_set_composite(int on) { sComposite = on != 0; }
+// Composite mode: the screen's top left in the window, its scale, and the scissor box as glScissor takes it
+void dos_gl3d_set_view(float x, float y, float kx, float ky, const int box[4]) {
+    sViewX = x;
+    sViewY = y;
+    sViewKx = kx;
+    sViewKy = ky;
+    memcpy(sViewBox, box, sizeof sViewBox);
+}
+// Composite mode: draws a list of polygons into the view now
+void dos_gl3d_draw(const Gpu3dPolygonList *list) {
+    GlRender(list);
+    GlFinish();
+}
+// A new frame: the whole window black, and the coordinates both renderers draw in
+void dos_gl_frame_start(void) {
+    SetMatrices();
+    gl_Disable(K_SCISSOR_TEST);
+    gl_ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    gl_Clear(K_COLOR_BUFFER_BIT);
+}
+// Before pc_gpu3d_gl_init: use the context another file opened, through its GL calls
+void dos_gl_adopt(void *(*proc)(const char *)) { sAdopted = proc; }
 void *dos_gl_proc(const char *name) {
-    return sBackend == 1 ? GetPinedra(sLib, name) : sBackend == 2 ? (void *)SDL_GL_GetProcAddress(name) : NULL;
+    return sAdopted != NULL ? sAdopted(name) : sBackend == 1 ? GetPinedra(sLib, name) : sBackend == 2 ? (void *)SDL_GL_GetProcAddress(name) : NULL;
 }
 void dos_gl_swap(void) { Swap(); }
 int dos_gl_scale(void) { return sScale; }
@@ -810,7 +907,21 @@ const Gpu3dRenderer *pc_gpu3d_gl_init(void) {
     sScale = scale ? SDL_clamp(atoi(scale), 1, 2) : 1;
     sReadback = !(readback && *readback == '0');
     bool ok = false;
-    if (backend == NULL || strcmp(backend, "pinedra") == 0) {
+    sViewKx = sViewKy = (float)sScale;
+    sViewBox[1] = WINDOW_H - HEIGHT * sScale;
+    sViewBox[2] = WIDTH * sScale;
+    sViewBox[3] = HEIGHT * sScale;
+    if (sAdopted != NULL) {
+#define GL_LOAD_ADOPTED(ret, name, args)                                                                              \
+    if ((*(void **)&gl_##name = sAdopted("gl" #name)) == NULL) {                                                      \
+        fprintf(stderr, "[gl3d] no gl" #name "\n");                                                                   \
+        return NULL;                                                                                                  \
+    }
+        GL_FUNCS(GL_LOAD_ADOPTED)
+        *(void **)&gl_WindowOriginPND = sAdopted("glWindowOriginPND");
+        sBackend = 1;
+        ok = true;
+    } else if (backend == NULL || strcmp(backend, "pinedra") == 0) {
         ok = OpenPinedra();
         sBackend = ok ? 1 : 0;
     }

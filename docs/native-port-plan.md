@@ -269,7 +269,33 @@ First MiSTer runs (2026-12-20/21, `run_dos.sh check`):
   27-29 fps on the logos (37-40 ms CPU a frame), 14-16 fps by the title (64-73 ms). All drawing is still on the CPU.
   The first street has not been measured on the MiSTer.
 
-Next: the drawing onto the GPU (M6: the M3 2D backend and the GL 3D renderer in this host); frames against the recomp.
+Next: the drawing onto the GPU (M6, below); frames against the recomp after it.
+
+## M6: whole frames drawn by the GPU (in progress)
+
+`port/nsp_mister/gpu_frame.c` draws both screens after a frame's last line, in place of the host's software engines:
+- `frame_state.c` keeps the 2D registers of each line and cuts the frame into bands of equal registers.
+- `port/gl2d/gpu2d_gl.c` reads VRAM where the host maps it (each engine's own addresses, so nothing is copied together).
+  BG layers are pages of 128 x 128 (the size Pinedra uploads fastest); a tile is decoded again only when its map entry,
+  its 1 KiB of characters or its palette row changed, found by comparing with a copy. Windows are scissor boxes.
+- The 3D engine's polygons go in at BG0's place, at the screen's place and scale in the layout.
+- What the GPU path lacks (affine/extended BGs, bitmap OBJs, OBJ window, mosaic, fades of some layers, display capture)
+  sends that engine's screen back to the software engines, 3D included, and says so in the log (`[gpu] frame N: ...`).
+
+**What the game uses** up to the first street and in the title's film (DOS_FRAME_STATS, 7,000 + 5,000 frames under
+qemu): text layers, OBJs, the 3D layer, windows 0 and 1 (BG2 cut to a rectangle, in every frame of play), the VRAM display
+(the film), master brightness. No affine, extended or bitmap layers, no mosaic, no capture; registers changed inside
+a frame once, at start-up. Later parts of the game may use more.
+
+**Check on the PC** (`tools/gpuframe`: frames recorded under qemu with DOS_FRAME_DUMP, drawn by the same code with the
+PC's OpenGL, compared with the software picture): 380 frames, 99.6% / 99.0% of the pixels within 16/255. All of the rest
+is frame 1, where the display comes on halfway; in every other frame at the DS's size at most 0.01% of the pixels are
+further off (up to 3.4% at 2.5x, along slanted edges). Most of the smaller differences are blends, which the DS cuts to
+5 bits. The software fallback gives the same 23 screenshots as the software host. It found three faults of the M3 3D
+renderer, now fixed: a new texture was bound before the polygons waiting to be drawn with the old one; polygons slightly
+nearer than the near plane vanished (the story's fades); translucent polygons with one ID blended over each other.
+
+Still to do: measure on the MiSTer (`run_dos.sh measure`); frames against the recomp.
 
 ## M3: 2D on Pinedra (2026-12-20)
 

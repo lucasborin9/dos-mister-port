@@ -25,10 +25,29 @@ for f in "$H"/*.c; do
   case "$(basename "$f")" in net.c) ;; *) SRCS="$SRCS $f" ;; esac
 done
 
-"$CC" -std=gnu11 -O2 -g -fno-omit-frame-pointer -Wall -Wno-unused-parameter -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64 -DDOS_MISTER "$@" \
-  -I"$H" -I"$N/include" -I"$GEN" -I"$N/third_party/stb" \
-  $SRCS "$N/third_party/stb/stb_truetype.c" \
-  "$PORT/port/nsp_mister/nsp_mister.c" "$PORT/port/nsp_mister/gx_ports.c" "$PORT/port/nsp_mister/net_stub.c" "$PORT/port/mister/mister_present.c" "$PORT/port/gl3d/gpu3d_gl.c" \
-  ${SDL3_FLAGS:--lSDL3} -lm -lpthread -ldl -rdynamic \
-  -o "$OUT"
+SRCS="$SRCS $N/third_party/stb/stb_truetype.c"
+# The port's own files (the repository's path has spaces, which $SRCS can't hold: hence the copies)
+rm -f "$GEN"/dos_*.c
+for f in nsp_mister/nsp_mister.c nsp_mister/gx_ports.c nsp_mister/frame_state.c nsp_mister/gpu_frame.c nsp_mister/net_stub.c \
+         mister/mister_present.c gl3d/gpu3d_gl.c gl2d/gpu2d_gl.c; do
+  cp "$PORT/port/$f" "$GEN/dos_$(basename "$f")"
+done
+
+# Each file on its own, on all the cores
+OBJ="$WORK/obj"
+rm -rf "$OBJ"
+mkdir -p "$OBJ"
+export CC H N GEN OBJ PORT
+compile() {
+  local f="$1"; shift
+  "$CC" -c -std=gnu11 -O2 -g -fno-omit-frame-pointer -Wall -Wno-unused-parameter -Wno-unused-command-line-argument \
+    -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64 -DDOS_MISTER "$@" \
+    -I"$H" -I"$N/include" -I"$GEN" -I"$N/third_party/stb" \
+    -I"$PORT/port/nsp_mister" -I"$PORT/port/mister" -I"$PORT/port/gl3d" -I"$PORT/port/gl2d" \
+    "$f" -o "$OBJ/$(basename "$f" .c).o"
+}
+export -f compile
+printf '%s\0' $SRCS "$GEN"/dos_*.c | xargs -0 -P "$(nproc)" -I{} bash -c 'compile "$@"' _ {} "$@"
+
+"$CC" "$@" "$OBJ"/*.o ${SDL3_FLAGS:--lSDL3} -lm -lpthread -ldl -rdynamic -o "$OUT"
 echo "built $OUT"
