@@ -261,7 +261,15 @@ Status 2026-12-20, under qemu, with scripted presses:
 Reached: title, new game, story, the first street with characters, the menus and the first soul, 7,000 frames under
 qemu without a stop. By eye only: frames have not been compared with the recomp yet.
 
-Next: the first run on the MiSTer, with its times; then frames against the recomp.
+First MiSTer runs (2026-12-20/21, `run_dos.sh check`):
+- Real clock: black for 3 minutes. The host takes ~21 ms of CPU a frame, more than the 16.7 ms after which the next one
+  is due, so it draws frame after frame and the game's own code hardly runs (9 s behind after 21 s). With no display
+  it gets as far as the logo, about 3 times later than it should.
+- Fixed clock (NITROSDK_PC_FIXED_TIME; now run_dos.sh's default): the DS's time waits for the work, and the game shows.
+  27-29 fps on the logos (37-40 ms CPU a frame), 14-16 fps by the title (64-73 ms). All drawing is still on the CPU.
+  The first street has not been measured on the MiSTer.
+
+Next: the drawing onto the GPU (M6: the M3 2D backend and the GL 3D renderer in this host); frames against the recomp.
 
 ## M3: 2D on Pinedra (2026-12-20)
 

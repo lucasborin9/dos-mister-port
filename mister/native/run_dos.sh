@@ -38,14 +38,16 @@ run() {
 if [ "$SECS" = check ]; then
   # Three short runs that tell apart the clock, the display and the processor when the game doesn't get going
   { uname -a; ls -la "$HERE"; cat /proc/cpu/alignment; } >> "$LOG" 2>&1
-  run "normal" 30
+  run "real clock" 30
   run "fixed clock" 30 NITROSDK_PC_FIXED_TIME=12:00
   rm -rf "$HERE/shots"; mkdir -p "$HERE/shots"
   run "no display" 30 DOS_MISTER_PINEDRA=0 NITROSDK_PC_HEADLESS=1 NITROSDK_PC_SCREENSHOTS="$HERE/shots" \
     NITROSDK_PC_SCREENSHOT_EVERY=100 NITROSDK_PC_SCREENSHOT_SIZE=ds
   for f in "$HERE"/shots/*; do echo "shot $(basename "$f") $(gzip -c "$f" | wc -c)"; done >> "$LOG"
 else
-  run "Dawn of Sorrow" "$SECS"
+  # The DS's clock waits for the work. With the real clock a frame falls due every 16.7 ms whether or not the last one
+  # is done, and while frames take longer than that the game's own code hardly gets to run: a black screen
+  run "Dawn of Sorrow" "$SECS" NITROSDK_PC_FIXED_TIME="$(date +%H:%M)"
 fi
 
 echo "Back to MiSTer's menu ..." | tee -a "$LOG"
