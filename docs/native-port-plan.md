@@ -379,6 +379,20 @@ second core, where the same kind of room took 4-5 ms on the first.
 - Checked over 7,000 frames of two recorded runs: the same textures, vertices and draws as before, and the same sound.
   The gain is to be measured on the MiSTer. Next: the game's thread itself, ~14-16 ms in the heavy rooms by estimate.
 
+**Fifth MiSTer run** (2026-12-21): 59-60 frames/s through the whole playthrough, 53-59 in the heaviest rooms of the
+replay, but uneven: some frames come late, and it can feel uneven at 60 too. The averages don't show which frames.
+
+**Even frames** (2026-12-21), each a likely cause, none measured on the MiSTer yet:
+- `DOS_FRAME_LOG` writes every frame's times (`run_dos.sh` brings them back as `dos-*.frames`; the replay adds the
+  driver's own log, `.driver`). `tools/frame_times.py` lists the late frames and whose time made them late.
+- Textures were summed again every frame (17% of all samples). Texels in a bank that the game hasn't taken away since are
+  now known to be the same; the rest is summed eight words at a time.
+- Pinedra's driver makes its frame queues short or deep by itself, a jolt at each change. Fixed at 1 and 1.
+- The game's clock had its own pace, 59.83 Hz, next to the screen's. It may now go up to 0.4% faster, so that the screen
+  alone sets the pace, and time lost to a slow stretch is no longer made up for.
+- The DS clock's steps up to 8 ms take no 64-bit division.
+- Checked over 6,500 and 7,000 frames of two recorded runs: the same textures, vertices and draws, and the same sound.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking

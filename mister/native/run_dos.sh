@@ -13,6 +13,9 @@
 # (2.5x, uneven pixels), PND_240P=1 gives a 15 kHz CRT 240 lines without interlace. DOS_GPU=0 draws on the CPU.
 # Your buttons are written next to the log (.inputs), with the save as it was at the start (.sav): the same run can
 # then be played again on the PC to find a fault
+# Every frame's times go to a .frames file, for tools/frame_times.py. PND_FRAMES_AHEAD and PND_CORE_AHEAD (1 here) are
+# the frames that wait between the game, the driver and the GPU: 0 and 1 answer the controller sooner but show a late
+# frame at once; set empty, the driver changes them by itself, which shows as a jolt
 # Don't set PND_WAKE_KB: the driver of SDK 0.5.83 then hangs when a frame's GL calls fill a 4 KB batch exactly
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SECS="${1:-180}"
@@ -53,6 +56,8 @@ finish() {
   echo "Back to MiSTer's menu ..." | tee -a "$LOG"
   mister_cmd "load_core /media/fat/menu.rbf"
   [ -f "$WORK/inputs" ] && cp "$WORK/inputs" "$HERE/${NAME%.log}.inputs"
+  [ -f "$WORK/frames" ] && cp "$WORK/frames" "$HERE/${NAME%.log}.frames"
+  [ -f "$WORK/driver" ] && cp "$WORK/driver" "$HERE/${NAME%.log}.driver"
   cp "$LOG" "$HERE/$NAME" && rm -rf "$WORK"
   rm -rf "$LOCK"
   echo "Send back: $HERE/$NAME"
@@ -64,6 +69,8 @@ echo "Loading the Pinedra SDK core ..." | tee -a "$LOG"
 mister_cmd "load_core $HERE/core/PinedraSDK.rbf"
 sleep 8
 
+grep -iE "^ *(\[|vsync_adjust|video_mode|direct_video|vga_scaler|vrr_mode)" /media/fat/MiSTer.ini >> "$LOG" 2>/dev/null
+
 cd "$HERE"
 # The host keeps its settings and console file under XDG folders; /root/.local is read-only on the MiSTer
 mkdir -p "$HERE/config" "$HERE/state"
@@ -73,6 +80,7 @@ run() {
   echo "== $TITLE, $T s" | tee -a "$LOG"
   env LD_LIBRARY_PATH="$HERE/lib" XDG_CONFIG_HOME="$HERE/config" XDG_STATE_HOME="$HERE/state" DOS_MISTER_PINEDRA=1 \
     NITROSDK_PC_INTERPOLATE=off \
+    PND_FRAMES_AHEAD="${PND_FRAMES_AHEAD-1}" PND_CORE_AHEAD="${PND_CORE_AHEAD-1}" DOS_FRAME_LOG="$WORK/frames" \
     PND_HUD="${PND_HUD:-1}" DOS_SCREENS="${DOS_SCREENS:-pip}" \
     NITROSDK_PC_ROM_PATCH="$HERE/dos_no_required_touch_screen_v1.1.ips" "$@" \
     timeout -s USR1 -k 5 "$T" ${PROFILE:+env "LD_PRELOAD=$PROFILE"} "$HERE/nitrosdk-pc" "$HERE/dos_module.so" "$ROM" >> "$LOG" 2>&1 &
@@ -111,7 +119,7 @@ elif [ "$SECS" = replay ]; then
   PROFILE="$HERE/lib/libpcprof.so"
   LINES_SHOWN=60 run "replay, fixed clock" 420 NITROSDK_PC_FIXED_TIME="$CLOCK" NITROSDK_PC_EXIT_FRAME=15000 \
     XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="@$RUN.inputs" \
-    DOS_PROFILE_FROM=6500 PCPROF_OUT="$WORK/profile"
+    PND_FRAMELOG="$WORK/driver" DOS_PROFILE_FROM=6500 PCPROF_OUT="$WORK/profile"
   [ -f "$WORK/profile" ] && cp "$WORK/profile" "$HERE/${NAME%.log}.profile"
 else
   # The DS's clock waits for the work. With the real clock a frame falls due every 16.7 ms whether or not the last one

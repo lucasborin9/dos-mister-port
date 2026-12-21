@@ -259,6 +259,11 @@ static void Swap(void) {
 
 // ---- Texture and palette slots, read in place (the render is synchronous) ----------------------------------------
 static const uint8_t *sTex[4];
+static int sTexBank[4]; // the bank in each slot
+// While the host tells of every texture bank that the game takes away (dos_gl3d_track_banks): a number for each bank's
+// contents, which stay the same until it is taken, and that of each slot in the frame held. 0: not known
+static bool sTracked;
+static uint32_t sBankStamp[4], sTexStamp[4], sLastStamp;
 static const uint8_t *sPal[6];
 
 static void FindSlots(void) {
@@ -268,6 +273,7 @@ static void FindSlots(void) {
         uint8_t cnt = pc_vram_bank_cnt(bank);
         if ((cnt & 0x87) == 0x83) {
             sTex[(cnt >> 3) & 3] = pc_vram_bank(bank);
+            sTexBank[(cnt >> 3) & 3] = bank;
         }
     }
     if ((pc_vram_bank_cnt(PC_VRAM_E) & 0x87) == 0x83) {
@@ -308,7 +314,14 @@ static uint8_t sUsedTexture[4][TEXTURE_SLOT_SIZE / USED_TEXTURE], sUsedPalette[6
 // The bank is taken away now. Whether the frame held can go on being drawn meanwhile
 bool dos_gl3d_bank_moves(int bank) {
     sMoves[bank] = 60;
+    sBankStamp[bank] = ++sLastStamp;
     return sCopied[bank];
+}
+void dos_gl3d_track_banks(void) {
+    for (int bank = 0; bank < 4; bank++) {
+        sBankStamp[bank] = ++sLastStamp;
+    }
+    sTracked = true;
 }
 static void MarkUsed(const Gpu3dPolygonList *list);
 static void CopyUsed(uint8_t *to, const uint8_t *from, const uint8_t *used, int count, uint32_t size) {
@@ -327,6 +340,9 @@ void dos_gl3d_hold(const Gpu3dPolygonList *list) {
     ReadRegs();
     FindSlots();
     MarkUsed(list);
+    for (int slot = 0; slot < 4; slot++) {
+        sTexStamp[slot] = sTracked && sTex[slot] != NULL ? sBankStamp[sTexBank[slot]] : 0;
+    }
     for (int i = 0; i < 6; i++) {
         if (sPal[i] != NULL) {
             CopyUsed(palettes[i], sPal[i], sUsedPalette[i], PALETTE_SLOT_SIZE / USED_PALETTE, USED_PALETTE);
@@ -476,6 +492,22 @@ static uint32_t HashRange(bool palette, uint32_t address, uint32_t length, uint3
         } else {
             const uint8_t *p = slot + offset;
             uint32_t i = 0;
+            if (run >= 64) {
+                // Eight sums side by side, which the Cortex-A9 works out in its vector unit
+                typedef uint32_t Four __attribute__((vector_size(16)));
+                Four a = {h, 1, 2, 3}, b = {4, 5, 6, 7};
+                for (; i + 32 <= run; i += 32) {
+                    Four v, w;
+                    memcpy(&v, p + i, 16);
+                    memcpy(&w, p + i + 16, 16);
+                    a = (a ^ v) * 16777619u;
+                    b = (b ^ w) * 16777619u;
+                }
+                for (int k = 0; k < 4; k++) {
+                    h = (h ^ a[k]) * 16777619u;
+                    h = (h ^ b[k]) * 16777619u;
+                }
+            }
             for (; i + 4 <= run; i += 4) {
                 uint32_t v;
                 memcpy(&v, p + i, 4);
@@ -522,9 +554,13 @@ static void MarkUsed(const Gpu3dPolygonList *list) {
     }
 }
 
-static uint32_t HashTexture(const TexInfo *t) {
+// The texels' sum, then the whole texture's from that and the palette
+static uint32_t HashTexels(const TexInfo *t) {
+    return HashRange(false, t->base, (uint32_t)(t->width * t->height) * kBits[t->format] / 8, 2166136261u);
+}
+
+static uint32_t HashTexture(const TexInfo *t, uint32_t h) {
     uint32_t texels = (uint32_t)(t->width * t->height);
-    uint32_t h = HashRange(false, t->base, texels * kBits[t->format] / 8, 2166136261u);
     switch (t->format) {
     case 1: h = HashRange(true, t->palette, 64, h); break;
     case 2: h = HashRange(true, t->palette, 8, h); break;
@@ -550,7 +586,8 @@ static uint32_t HashTexture(const TexInfo *t) {
 #define CACHE_SIZE 4096 // a power of two
 typedef struct CacheEntry {
     uint64_t key; // 0: empty
-    uint32_t hash;
+    uint32_t hash, texels; // HashTexture's sum, HashTexels's
+    uint32_t stamp[2];     // sTexStamp of the texels' first and last slot when they were summed
     uint32_t checkedFrame;
     unsigned name;
 } CacheEntry;
@@ -590,8 +627,15 @@ static unsigned TextureFor(uint32_t param, uint32_t paletteBase) {
         return e->name;
     }
     TexInfo t = InfoOf(param, paletteBase);
-    uint32_t hash = HashTexture(&t);
+    // Texels in banks that stayed in place since they were summed are still the same
+    const uint32_t size = (uint32_t)(t.width * t.height * kBits[t.format]) / 8;
+    const uint32_t from = t.base >> 17, to = size > 0 ? (t.base + size - 1) >> 17 : from;
+    const uint32_t stamp[2] = {to - from < 2 ? sTexStamp[from & 3] : 0, to - from < 2 ? sTexStamp[to & 3] : 0};
+    const bool same = e->key == key && stamp[0] != 0 && stamp[1] != 0 && e->stamp[0] == stamp[0] && e->stamp[1] == stamp[1];
+    const uint32_t texels = same ? e->texels : HashTexels(&t);
+    uint32_t hash = HashTexture(&t, texels);
     if (e->key == key && e->hash == hash) {
+        memcpy(e->stamp, stamp, sizeof stamp);
         e->checkedFrame = sFrame;
         return e->name;
     }
@@ -605,6 +649,8 @@ static unsigned TextureFor(uint32_t param, uint32_t paletteBase) {
         sCacheUsed++;
     }
     e->hash = hash;
+    e->texels = texels;
+    memcpy(e->stamp, stamp, sizeof stamp);
     e->checkedFrame = sFrame;
     Decode(&t, sDecoded);
     FlushBatch(); // the polygons waiting to be drawn take the texture bound now

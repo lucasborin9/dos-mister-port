@@ -29,3 +29,5 @@ dos-*.log
 dos-*.inputs
 dos-*.profile
 dos-*.sav
+dos-*.frames
+dos-*.driver

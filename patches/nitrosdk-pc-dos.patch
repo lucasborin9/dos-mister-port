@@ -389,7 +389,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..979c493 100644
+index a4eb51e..0495455 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -7,6 +7,9 @@
@@ -480,19 +480,26 @@ index a4eb51e..979c493 100644
      if (sRenderer == NULL) {
          pc_video_gpu_failed();
          sRenderer = pc_gpu3d_software_init();
-@@ -342,6 +387,11 @@ static void Normal(uint32_t value) {
+@@ -342,6 +387,18 @@ static void Normal(uint32_t value) {
      Light(value);
  }
  
 +// The same float as the conversion from 64 bits, by the processor's own instruction when 32 are enough
 +static inline float ToFloat(int64_t value) {
-+    return (int32_t)value == value ? (float)(int32_t)value : (float)value;
++    if ((int32_t)value == value) {
++        return (float)(int32_t)value;
++    }
++    int32_t high = (int32_t)(value >> 32);
++    if (high < (1 << 20) && high >= -(1 << 20)) { // exact as a double, so rounded once
++        return (float)((double)high * 4294967296.0 + (double)(uint32_t)value);
++    }
++    return (float)value;
 +}
 +
  // Clipping against one plane: inside where the coordinate's sign times it is at most w
  // With wide, the left and right planes are GPU3D_WIDE_WIDTH / 256 times as far out, so that a wide frame shows more of
  // the same view at its sides
-@@ -351,7 +401,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
+@@ -351,7 +408,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
      int written = 0;
      for (int i = 0; i < count; i++) {
          ClipVertex *a = &in[i];
@@ -501,7 +508,7 @@ index a4eb51e..979c493 100644
          int64_t ca = axis == 0 ? a->x : axis == 1 ? a->y : a->z;
          int64_t cb = axis == 0 ? b->x : axis == 1 ? b->y : b->z;
          int64_t da = a->w * wScale - sign * ca * cScale;
-@@ -396,19 +446,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -396,19 +453,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      int viewX2 = state->viewport[2], viewY2 = state->viewport[3];
  
      // A polygon that crosses the far plane is dropped unless its attributes keep it
@@ -531,7 +538,7 @@ index a4eb51e..979c493 100644
          n = ClipPlane(buffers[current], n, buffers[current ^ 1], planes[p][0], planes[p][1], wide);
          current ^= 1;
      }
-@@ -422,13 +478,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -422,13 +485,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float width = (float)(viewX2 - viewX1 + 1);
      float height = (float)(viewY2 - viewY1 + 1);
      for (int i = 0; i < n; i++) {
@@ -550,7 +557,7 @@ index a4eb51e..979c493 100644
          v->w = w / ONE;
          v->r = c->r;
          v->g = c->g;
-@@ -440,7 +496,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -440,7 +503,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float area = 0;
      for (int i = 0; i < n; i++) {
          Gpu3dVertex *a = &polygon->vertices[i];
@@ -559,7 +566,7 @@ index a4eb51e..979c493 100644
          area += a->x * b->y - b->x * a->y;
      }
      bool front = area < 0;
-@@ -480,10 +536,25 @@ static void Vertex(void) {
+@@ -480,10 +543,25 @@ static void Vertex(void) {
          sOutS = (int32_t)((x * m[0][0] + y * m[1][0] + z * m[2][0]) >> 24) + sTexS;
          sOutT = (int32_t)((x * m[0][1] + y * m[1][1] + z * m[2][1]) >> 24) + sTexT;
      }
@@ -585,7 +592,7 @@ index a4eb51e..979c493 100644
      v.r = sR;
      v.g = sG;
      v.b = sB;
-@@ -870,6 +941,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +948,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -603,7 +610,7 @@ index a4eb51e..979c493 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -947,6 +1029,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,6 +1036,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -614,7 +621,7 @@ index a4eb51e..979c493 100644
      return (uintptr_t)storage;
  }
  
-@@ -979,7 +1065,8 @@ void pc_gpu3d_vblank(void) {
+@@ -979,7 +1072,8 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
@@ -1089,10 +1096,18 @@ index 127c985..02d2ceb 100644
  
  uint16_t pc_input_keyinput(void) {
 diff --git a/host/lcd.c b/host/lcd.c
-index 320187e..443108d 100644
+index 320187e..71cd39a 100644
 --- a/host/lcd.c
 +++ b/host/lcd.c
-@@ -147,39 +147,65 @@ bool pc_lcd_fixed_time(void) {
+@@ -49,6 +49,7 @@
+ // How far the DS's clock may run ahead of real time before the host sleeps. The game waits for the next line many
+ // times a frame, and a sleep for each would cost more than the waiting saves
+ #define PACE_LEAD_NS 1000000
++#define PACE_CATCH_UP_NS 50000000
+ // The DS's frame rate, about 59.83 a second
+ #define DS_FRAME_HZ ((double)BUS_HZ / (CYCLES_PER_LINE * LINES_PER_FRAME))
+ // Pacing by the display: how far from a whole number of DS frames a refresh rate may be, and the most refreshes a frame
+@@ -147,39 +148,85 @@ bool pc_lcd_fixed_time(void) {
  
  // The conversions go through whole seconds, which keeps their products in 64 bits however long the program runs. The
  // clock is read many times between its steps, and its steps are small, so the last conversion is kept with what its
@@ -1131,13 +1146,33 @@ index 320187e..443108d 100644
 +            c->cycles++;
 +        }
 +        c->remainder = sum;
++    } else if (ns > c->ns && ns - c->ns < (1u << 23)) {
++        // A wait's step, up to 8 ms: the product fits a double exactly, and its quotient is at most one off
++        uint64_t sum = c->remainder + (ns - c->ns) * BUS_HZ;
++        double exact = (double)(uint32_t)(sum >> 32) * 4294967296.0 + (double)(uint32_t)sum;
++        uint32_t quotient = (uint32_t)(exact * 1e-9);
++        int64_t left = (int64_t)(sum - (uint64_t)quotient * NS_PER_SECOND);
++        if (left < 0) {
++            quotient--;
++            left += (int64_t)NS_PER_SECOND;
++        } else if (left >= (int64_t)NS_PER_SECOND) {
++            quotient++;
++            left -= (int64_t)NS_PER_SECOND;
++        }
++        c->cycles += quotient;
++        c->remainder = (uint32_t)left;
 +    } else {
 +        c->cycles = ns / NS_PER_SECOND * BUS_HZ + ns % NS_PER_SECOND * BUS_HZ / NS_PER_SECOND;
 +        c->remainder = (uint32_t)(ns % NS_PER_SECOND * BUS_HZ % NS_PER_SECOND);
 +    }
 +    c->ns = ns;
 +    uint64_t into = c->cycles - c->lineCycle;
-+    if (into >= 4 * CYCLES_PER_LINE) { // or before the line, which wraps
++    if (into >= 4 * CYCLES_PER_LINE && into < (1u << 31)) {
++        uint32_t lines = (uint32_t)into / CYCLES_PER_LINE;
++        c->line += lines;
++        c->lineCycle += lines * CYCLES_PER_LINE;
++        c->lineInFrame = (c->lineInFrame + lines) % LINES_PER_FRAME;
++    } else if (into >= 4 * CYCLES_PER_LINE) { // before the line, which wraps
 +        c->line = c->cycles / CYCLES_PER_LINE;
 +        c->lineCycle = c->line * CYCLES_PER_LINE;
 +        c->lineInFrame = (uint32_t)(c->line % LINES_PER_FRAME);
@@ -1183,7 +1218,7 @@ index 320187e..443108d 100644
  }
  
  uint64_t pc_lcd_cycle(void) {
-@@ -187,9 +213,39 @@ uint64_t pc_lcd_cycle(void) {
+@@ -187,9 +234,39 @@ uint64_t pc_lcd_cycle(void) {
  }
  
  static uint64_t LineStartNs(uint64_t line) {
@@ -1225,7 +1260,21 @@ index 320187e..443108d 100644
  }
  
  // For debugging: with NITROSDK_PC_SCREENSHOTS naming a directory, the screens are saved there once a second, or every
-@@ -324,6 +380,13 @@ void pc_lcd_init(void) {
+@@ -280,6 +357,13 @@ static void UpdatePacing(void) {
+         }
+     }
+     sRefreshes = refreshes;
++#if defined(DOS_MISTER)
++    // The swap waits for the screen, which runs at 59.8 to 60.0 Hz: the clock may go a little faster than the DS's, so
++    // that the screen alone sets the pace. Two paces close to each other show a frame twice every few seconds
++    if (sFixed) {
++        scale = 1.004;
++    }
++#endif
+     SetRate(sSpeed, scale);
+ }
+ 
+@@ -324,6 +408,13 @@ void pc_lcd_init(void) {
      OpenPaceLog();
  }
  
@@ -1239,7 +1288,7 @@ index 320187e..443108d 100644
  // The start of vblank: the frame is shown, and the host's work for it done. Returns the interrupts it requests
  static uint32_t StartVblank(void) {
      *VBLANK_COUNT += 1;
-@@ -369,6 +432,9 @@ static uint32_t StartLine(uint64_t absolute) {
+@@ -369,6 +460,9 @@ static uint32_t StartLine(uint64_t absolute) {
          // The 3D frame the last vblank began is shown from this frame on
          pc_gpu3d_finish();
          pc_gpu2d_frame_start();
@@ -1249,7 +1298,7 @@ index 320187e..443108d 100644
      }
      if (line >= DISPLAY_DMA_FIRST_LINE && line <= DISPLAY_DMA_LAST_LINE) {
          pc_dma_start(PC_DMA_DISPLAY_START);
-@@ -378,10 +444,16 @@ static uint32_t StartLine(uint64_t absolute) {
+@@ -378,10 +472,16 @@ static uint32_t StartLine(uint64_t absolute) {
      if (line < VISIBLE_LINES) {
          pc_gpu2d_display_fifo_line_start();
          pc_dma_display_fifo_line();
@@ -1266,7 +1315,7 @@ index 320187e..443108d 100644
      }
      if (line == VISIBLE_LINES) {
          pc_dma_stop(PC_DMA_MAIN_MEMORY_DISPLAY);
-@@ -432,13 +504,13 @@ void pc_lcd_update(void) {
+@@ -432,13 +532,13 @@ void pc_lcd_update(void) {
      pc_dma_run_pending();
      *REG_IF |= pc_timer_update(pc_lcd_cycle());
      StartLines();
@@ -1284,7 +1333,7 @@ index 320187e..443108d 100644
          line = (uint32_t)SDL_min((uint64_t)LINES_PER_FRAME - 1, VISIBLE_LINES + sinceWork);
      }
      *REG_VCOUNT = (uint16_t)line;
-@@ -467,6 +539,20 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
+@@ -467,7 +567,28 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
  
  // Sleeps until real time has caught up with the fixed clock, once it is ahead by more than PACE_LEAD_NS
  static void Pace(void) {
@@ -1303,8 +1352,16 @@ index 320187e..443108d 100644
 +    }
 +    paced = sFixedNs;
      uint64_t real = RealNs() - sStart;
++#if defined(DOS_MISTER)
++    // Time lost to a loading or a slow stretch is not made up for later by running faster
++    if (real > sFixedNs + PACE_CATCH_UP_NS) {
++        sStart += real - sFixedNs - PACE_CATCH_UP_NS;
++        return;
++    }
++#endif
      if (sFixedNs > real + PACE_LEAD_NS) {
          Delay(sFixedNs - real);
+     }
 diff --git a/host/memmap.c b/host/memmap.c
 index 406f6a4..8162b51 100644
 --- a/host/memmap.c

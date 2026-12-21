@@ -84,12 +84,27 @@ static double Wall(void) {
 static bool sGpuFrames; // the GPU draws the frames (gpu_frame.c)
 static double sSwapped; // seconds spent in Pinedra's swap
 static double sWaited;  // seconds the game's thread waited for the drawing
+static unsigned int sLateFrames; // swaps that came more than a refresh and a half after the one before
+
+// DOS_FRAME_LOG=<file>: a line a frame, to find the slow ones: when its swap was done, the CPU time of the game's
+// thread since the frame before, its wait for the drawing, then the drawing's time and CPU time, and the swap's
+static struct {
+    FILE *file;
+    unsigned int frame;
+    double game, waited;
+} sLog;
+
+static double ThreadCpu(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+}
 
 // Every 5 seconds: the DS frames that passed, those shown, and the process's CPU time on all threads; with the GPU
 // drawing, where the frames' time went, else how much of each screen isn't black
 static void LogSpeed(const uint32_t *frame) {
     static double last, lastCpu, lastSwapped, lastWaited;
-    static unsigned int lastFrames, shown;
+    static unsigned int lastFrames, shown, lastLate;
     static DosGpuTimes was;
     static G2glStats was2d;
     struct rusage use;
@@ -111,11 +126,11 @@ static void LogSpeed(const uint32_t *frame) {
             unsigned long long gaps, dropped;
             dos_mister_audio_stats(&gaps, &dropped);
             fprintf(stderr, "; sound gaps %llu dropped %llu", gaps, dropped);
-            fprintf(stderr, "; of it 2D %.2f 3D %.2f plan %.2f take %.2f, swap %.2f, game waited %.2f ms; %.1f tiles %.1f pages %.1f sprites decoded "
+            fprintf(stderr, "; of it 2D %.2f 3D %.2f plan %.2f take %.2f, swap %.2f, game waited %.2f ms, late %u; %.1f tiles %.1f pages %.1f sprites decoded "
                             "a frame, software A %llu B %llu\n",
                     (g->draw2d - was.draw2d) * 1000 / n, (g->draw3d - was.draw3d) * 1000 / n,
                     (g->plan - was.plan) * 1000 / n, (g->take - was.take) * 1000 / n,
-                    (sSwapped - lastSwapped) * 1000 / n, (sWaited - lastWaited) * 1000 / n,
+                    (sSwapped - lastSwapped) * 1000 / n, (sWaited - lastWaited) * 1000 / n, sLateFrames - lastLate,
                     (double)(d->tileDecodes - was2d.tileDecodes) / n, (double)(d->pageUploads - was2d.pageUploads) / n,
                     (double)(d->spriteDecodes - was2d.spriteDecodes) / n, g->software[0] - was.software[0],
                     g->software[1] - was.software[1]);
@@ -131,6 +146,7 @@ static void LogSpeed(const uint32_t *frame) {
     was2d = g_g2gl_stats;
     lastSwapped = sSwapped;
     lastWaited = sWaited;
+    lastLate = sLateFrames;
     last = t;
     lastCpu = cpu;
     lastFrames = frames;
@@ -216,6 +232,8 @@ static sem_t sStart, sDone;
 static bool sThread, sDrawing; // sDrawing: the game's thread alone reads and writes it
 
 static void DrawAndSwap(void) {
+    static double lastSwap;
+    const double begun = Wall(), cpu = sLog.file != NULL ? ThreadCpu() : 0;
     dos_gpu_frame_run();
     const double t0 = Wall();
     if (!FakeGpu()) {
@@ -223,7 +241,39 @@ static void DrawAndSwap(void) {
     } else {
         EndSum();
     }
-    sSwapped += Wall() - t0;
+    const double done = Wall();
+    sSwapped += done - t0;
+    sLateFrames += lastSwap != 0 && done - lastSwap > 0.025;
+    lastSwap = done;
+    if (sLog.file != NULL) {
+        fprintf(sLog.file, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n", sLog.frame, done * 1e3, sLog.game * 1e3,
+                sLog.waited * 1e3, (t0 - begun) * 1e3, (ThreadCpu() - cpu) * 1e3, (done - t0) * 1e3);
+        if (sLog.frame % 600 == 0) {
+            fflush(sLog.file);
+        }
+    }
+}
+
+// On the game's thread, once the last frame is drawn
+static void LogFrame(void) {
+    static double lastCpu, lastWaited;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        const char *file = getenv("DOS_FRAME_LOG");
+        if (file != NULL && (sLog.file = fopen(file, "w")) != NULL) {
+            setvbuf(sLog.file, NULL, _IOFBF, 1 << 16);
+            fprintf(sLog.file, "frame,swapped_ms,game_cpu_ms,waited_ms,draw_ms,draw_cpu_ms,swap_ms\n");
+        }
+    }
+    if (sLog.file != NULL) {
+        const double cpu = ThreadCpu();
+        sLog.frame = pc_lcd_frame_count();
+        sLog.game = cpu - lastCpu;
+        sLog.waited = sWaited - lastWaited;
+        lastCpu = cpu;
+        lastWaited = sWaited;
+    }
 }
 
 static void Wait(sem_t *s) {
@@ -263,6 +313,7 @@ static void WaitDrawn(void) {
 // A bank of 3D textures is about to be mapped elsewhere, for the game to write to
 extern void (*pc_vram_texture_guard)(int bank);
 bool dos_gl3d_bank_moves(int bank);
+void dos_gl3d_track_banks(void);
 static void GuardTextures(int bank) {
     if (!dos_gl3d_bank_moves(bank)) {
         WaitDrawn();
@@ -281,7 +332,6 @@ static void OpenThread(void) {
         return;
     }
     pthread_detach(thread);
-    pc_vram_texture_guard = GuardTextures;
     sThread = true;
 }
 
@@ -294,6 +344,8 @@ const struct Gpu3dRenderer *dos_nsp_mister_renderer(void) {
     const struct Gpu3dRenderer *renderer = dos_gpu_frame_open(FakeGpu() ? FakeGl : dos_mister_gl_proc);
     sGpuFrames = renderer != NULL;
     if (sGpuFrames) {
+        dos_gl3d_track_banks();
+        pc_vram_texture_guard = GuardTextures;
         OpenThread();
     }
     fprintf(stderr, "dos-mister: the frames are drawn %s\n", !sGpuFrames ? "in software" : sThread ? "by the GPU, on a thread of its own" : "by the GPU");
@@ -312,6 +364,7 @@ void dos_nsp_mister_draw(const uint32_t *software) {
         places[i] = (DosPlace){at[i].screen, {at[i].x, at[i].y, at[i].w, at[i].h}};
     }
     WaitDrawn();
+    LogFrame();
     const bool alone = dos_gpu_frame_take(places, count, software);
     if (!sThread) {
         DrawAndSwap();
