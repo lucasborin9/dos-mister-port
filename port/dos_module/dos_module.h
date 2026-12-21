@@ -19,4 +19,7 @@ extern const unsigned int dos_patch_count;
 // Code written to memory (overlays, the patches) runs only once the A9's instruction cache forgets the old bytes
 void dos_clear_code_cache(unsigned int start, unsigned int end);
 
+// Moves the 3D ports' addresses in newly loaded ARM code to the host's alias (dos_boot.c)
+void dos_redirect_gx_ports(unsigned int start, unsigned int end);
+
 #endif

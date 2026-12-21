@@ -248,7 +248,20 @@ Status 2026-12-20, under qemu, with scripted presses:
   also writes it into the mapped register each poll. Start skips the intro; the title menu shows "Start game.", and
   A on it opens the next screen, which asks for input on the touch screen.
 
-Next: scripted touches through the new-game screens into the first room, then frames against the recomp.
+- Touch: the host applies an IPS patch to its ROM reads (NITROSDK_PC_ROM_PATCH), so the no-touch-screen patch is on
+  without a patched ROM on disk.
+- Registers whose accesses act at once (3D FIFO and ports, GXSTAT, VRAM banks, divider and square root, timers): the
+  game's ARM code stores to them directly, which the host can't see. The module moves their addresses in the code's
+  literal pools (main, ITCM, and each overlay as it loads) to an alias that always faults; the host replaces each
+  faulting instruction, once, by a branch to a stub that carries the access out (port/nsp_mister/gx_ports.c). About
+  9,000 port accesses a frame in the first street, each a call through the stub: **to be measured on the A9**.
+- The host maps a scratch page below OAM: DoS writes OAM entry -1 when it frees sprites it never took.
+- Test runs use NITROSDK_PC_FIXED_TIME, so scripted presses land on the same game frame every run.
+
+Reached: title, new game, story, the first street with characters, the menus and the first soul, 7,000 frames under
+qemu without a stop. By eye only: frames have not been compared with the recomp yet.
+
+Next: the first run on the MiSTer, with its times; then frames against the recomp.
 
 ## M3: 2D on Pinedra (2026-12-20)
 

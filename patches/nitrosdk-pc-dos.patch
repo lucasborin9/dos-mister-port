@@ -1,8 +1,8 @@
 diff --git a/host/crash.c b/host/crash.c
-index 5523ea7..cc0e6d4 100644
+index 5523ea7..f53501d 100644
 --- a/host/crash.c
 +++ b/host/crash.c
-@@ -129,6 +129,20 @@ static void PrintBacktrace(void) {
+@@ -129,11 +129,35 @@ static void PrintBacktrace(void) {
      }
  }
  
@@ -20,10 +20,25 @@ index 5523ea7..cc0e6d4 100644
 +}
 +#endif
 +
++#if defined(DOS_MISTER)
++bool dos_gx_ports_fault(uintptr_t address, void *context);
++#endif
++
  static void Report(int signal, siginfo_t *info, void *context) {
      // A VRAM access under a mapping still to be applied is no crash: applying it lets the access go ahead
      if (signal == SIGSEGV && pc_vram_handle_fault((uintptr_t)info->si_addr)) {
-@@ -141,6 +155,50 @@ static void Report(int signal, siginfo_t *info, void *context) {
+         return;
+     }
++#if defined(DOS_MISTER)
++    // The game's own ARM code reaching the 3D engine's ports (port/nsp_mister/gx_ports.c)
++    if (signal == SIGSEGV && dos_gx_ports_fault((uintptr_t)info->si_addr, context)) {
++        return;
++    }
++#endif
+ #if defined(HAS_DIVIDE_BY_ZERO)
+     if (signal == SIGFPE && info->si_code == FPE_INTDIV && DivideByZero(context)) {
+         return;
+@@ -141,6 +165,50 @@ static void Report(int signal, siginfo_t *info, void *context) {
  #endif
      fprintf(stderr, "Crashed with signal %d (%s) at address %p. Backtrace, as object+offset:\n", signal,
              strsignal(signal), info->si_addr);
@@ -74,7 +89,7 @@ index 5523ea7..cc0e6d4 100644
      PrintBacktrace();
      pc_lcd_report(stderr);
      _exit(128 + signal);
-@@ -150,13 +208,19 @@ static void Report(int signal, siginfo_t *info, void *context) {
+@@ -150,13 +218,19 @@ static void Report(int signal, siginfo_t *info, void *context) {
  // crash: the backtrace shows where the main thread, which runs the game, was when it was stopped
  static void Stop(int signal, siginfo_t *info, void *context) {
      (void)info;
@@ -95,6 +110,40 @@ index 5523ea7..cc0e6d4 100644
      PrintBacktrace();
      pc_lcd_report(stderr);
      _exit(128 + signal);
+diff --git a/host/dma.c b/host/dma.c
+index 9b08912..9f92499 100644
+--- a/host/dma.c
++++ b/host/dma.c
+@@ -68,6 +68,11 @@ void pc_dma_set_addresses(unsigned int channel, uintptr_t src, uintptr_t dest) {
+     }
+ }
+ 
++// dos-mister: DoS's ARM code names the 3D FIFO by its alias (port/nsp_mister/gx_ports.h, DOS_GX_ALIAS)
++static uint32_t Dest(uint32_t address) {
++    return address >= 0x0b000400u && address < 0x0b000600u ? address - 0x07000000u : address;
++}
++
+ static void *BusPointer(const Channel *channel, uintptr_t address, uint32_t unit) {
+     return channel->full ? pc_memmap_bus_pointer(address, unit) : pc_memmap_register_pointer((uint32_t)address, unit);
+ }
+@@ -120,7 +125,7 @@ static void Run(int channel, uint32_t cnt) {
+     }
+     state->src = src;
+     if (CNT_DEST_CONTROL(cnt) == CONTROL_INCREMENT_RELOAD) {
+-        dest = state->full ? state->reloadDest : regs[1];
++        dest = state->full ? state->reloadDest : Dest(regs[1]);
+     }
+     state->dest = dest;
+     // A transfer that waits for a moment of the display stays enabled if it repeats
+@@ -150,7 +155,7 @@ static bool Enabled(int channel) {
+         state->full =
+             state->pending && regs[0] == (uint32_t)state->pendingSrc && regs[1] == (uint32_t)state->pendingDest;
+         state->src = state->full ? state->pendingSrc : regs[0];
+-        state->dest = state->full ? state->pendingDest : regs[1];
++        state->dest = state->full ? state->pendingDest : Dest(regs[1]);
+         state->reloadDest = state->dest;
+         state->pending = false;
+     }
 diff --git a/host/gpu3d.c b/host/gpu3d.c
 index a4eb51e..8e10468 100644
 --- a/host/gpu3d.c
@@ -529,10 +578,20 @@ index 127c985..856a94e 100644
  
  uint16_t pc_input_keyinput(void) {
 diff --git a/host/memmap.c b/host/memmap.c
-index 406f6a4..31083a9 100644
+index 406f6a4..8162b51 100644
 --- a/host/memmap.c
 +++ b/host/memmap.c
-@@ -46,7 +46,13 @@ static uintptr_t sDtcm;
+@@ -38,6 +38,9 @@ static const MemRegion sRegions[] = {
+     {"palettes", 0x05000000, 0x00000800},
+     {"VRAM", 0x06000000, 0x008a4000},
+     {"OAM", 0x07000000, 0x00000800},
++    // No memory on a DS, where writes here do nothing. DoS writes OAM entry -1 when it frees sprites it never took.
++    // After OAM, which pc_memmap_bus_pointer must find first
++    {"page below OAM", 0x06fff000, 0x00001000},
+     {"extended main RAM", 0x0d000000, 0x00f00000},
+ };
+ 
+@@ -46,7 +49,13 @@ static uintptr_t sDtcm;
  
  static bool Map(const char *name, uintptr_t address, size_t size, int flags, int fd) {
      void *want = (void *)address;
@@ -547,6 +606,141 @@ index 406f6a4..31083a9 100644
      if (got == MAP_FAILED) {
          SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "Mapping %s at %p failed: %s", name, want, strerror(errno));
          return false;
+diff --git a/host/rom.c b/host/rom.c
+index 4a0ae21..fa6f273 100644
+--- a/host/rom.c
++++ b/host/rom.c
+@@ -36,6 +36,98 @@ static uint32_t sFntSize;
+ static uint32_t sOverlayTable;
+ static uint32_t sOverlayTableSize;
+ 
++// An IPS patch applied to every read (NITROSDK_PC_ROM_PATCH), so a game can run with a fan patch without a patched
++// copy of the ROM on disk. Each record is an offset and the bytes that replace those there
++typedef struct {
++    uint32_t offset;
++    uint32_t size;
++    uint8_t *bytes;
++} PatchRecord;
++static PatchRecord *sPatch;
++static size_t sPatchCount;
++
++static void ApplyPatch(uint32_t offset, uint8_t *dest, uint32_t size) {
++    for (size_t i = 0; i < sPatchCount; i++) {
++        const PatchRecord *r = &sPatch[i];
++        uint32_t from = SDL_max(r->offset, offset);
++        uint32_t to = SDL_min(r->offset + r->size, offset + size);
++        if (from < to) {
++            SDL_memcpy(dest + (from - offset), r->bytes + (from - r->offset), to - from);
++        }
++    }
++}
++
++static void FreePatch(void) {
++    for (size_t i = 0; i < sPatchCount; i++) {
++        SDL_free(sPatch[i].bytes);
++    }
++    SDL_free(sPatch);
++    sPatch = NULL;
++    sPatchCount = 0;
++}
++
++static void LoadPatch(void) {
++    const char *path = SDL_getenv("NITROSDK_PC_ROM_PATCH");
++    size_t length = 0;
++    if (path == NULL || path[0] == '\0') {
++        return;
++    }
++    uint8_t *data = SDL_LoadFile(path, &length);
++    if (data == NULL || length < 8 || SDL_memcmp(data, "PATCH", 5) != 0) {
++        SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "NITROSDK_PC_ROM_PATCH: %s is not an IPS patch", path);
++        SDL_free(data);
++        return;
++    }
++    size_t at = 5;
++    bool good = false;
++    while (at + 3 <= length) {
++        if (SDL_memcmp(data + at, "EOF", 3) == 0) {
++            good = true;
++            break;
++        }
++        if (at + 5 > length) {
++            break;
++        }
++        uint32_t offset = (uint32_t)data[at] << 16 | (uint32_t)data[at + 1] << 8 | data[at + 2];
++        uint32_t size = (uint32_t)data[at + 3] << 8 | data[at + 4];
++        uint8_t fill = 0;
++        bool run = size == 0;
++        at += 5;
++        if (run) {
++            if (at + 3 > length) {
++                break;
++            }
++            size = (uint32_t)data[at] << 8 | data[at + 1];
++            fill = data[at + 2];
++            at += 3;
++        } else if (at + size > length) {
++            break;
++        }
++        PatchRecord *grown = SDL_realloc(sPatch, (sPatchCount + 1) * sizeof(*sPatch));
++        uint8_t *bytes = SDL_malloc(size ? size : 1);
++        if (grown == NULL || bytes == NULL) {
++            SDL_free(bytes);
++            sPatch = grown != NULL ? grown : sPatch;
++            break;
++        }
++        sPatch = grown;
++        if (run) {
++            SDL_memset(bytes, fill, size);
++        } else {
++            SDL_memcpy(bytes, data + at, size);
++            at += size;
++        }
++        sPatch[sPatchCount++] = (PatchRecord){offset, size, bytes};
++    }
++    SDL_free(data);
++    if (!good) {
++        SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "NITROSDK_PC_ROM_PATCH: %s is cut short; not applied", path);
++        FreePatch();
++        return;
++    }
++    SDL_Log("ROM patch %s: %zu records", path, sPatchCount);
++}
++
+ static uint16_t Read16(const uint8_t *p) {
+     return (uint16_t)(p[0] | p[1] << 8);
+ }
+@@ -49,6 +141,7 @@ bool pc_rom_read(uint32_t offset, void *dest, uint32_t size) {
+         return false;
+     }
+     uint8_t *out = dest;
++    const uint32_t start = offset, total = size;
+     while (size > 0) {
+         ssize_t got = pread(sFile, out, size, offset);
+         if (got < 0 && errno == EINTR) {
+@@ -61,6 +154,7 @@ bool pc_rom_read(uint32_t offset, void *dest, uint32_t size) {
+         offset += (uint32_t)got;
+         size -= (uint32_t)got;
+     }
++    ApplyPatch(start, dest, total);
+     return true;
+ }
+ 
+@@ -95,6 +189,7 @@ bool pc_rom_open(const char *path) {
+     sFntSize = Read32(header + HEADER_FNT_SIZE);
+     sOverlayTable = Read32(header + HEADER_OVT9_OFFSET);
+     sOverlayTableSize = Read32(header + HEADER_OVT9_SIZE);
++    LoadPatch();
+     sFat = ReadTable(Read32(header + HEADER_FAT_OFFSET), sFatSize, "file allocation table");
+     sFnt = ReadTable(Read32(header + HEADER_FNT_OFFSET), sFntSize, "file name table");
+     if (sFat == NULL || sFnt == NULL) {
+@@ -110,6 +205,7 @@ void pc_rom_close(void) {
+     }
+     sFile = -1;
+     sFileSize = 0;
++    FreePatch();
+     SDL_free(sFat);
+     SDL_free(sFnt);
+     sFat = sFnt = NULL;
 diff --git a/host/sound.c b/host/sound.c
 index cbf81bb..5b37a5d 100644
 --- a/host/sound.c

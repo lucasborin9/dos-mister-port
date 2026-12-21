@@ -20,7 +20,7 @@
 #define GAME_MAIN 0x02000b24u     // the game's NitroMain
 
 #define JUMP_PAGE 0x01ff0000u
-#define JUMP_PAGE_SIZE 0x8000u
+#define JUMP_PAGE_SIZE 0x2000u // the rest of the page is the host's (port/nsp_mister/gx_ports.c)
 #define JUMP_SLOT 8u
 
 static void Copy(void *dest, const void *src, unsigned int size) {
@@ -46,6 +46,34 @@ static unsigned int Read32(unsigned int offset) {
 
 void dos_clear_code_cache(unsigned int start, unsigned int end) {
     __builtin___clear_cache((char *)(PcAddress)start, (char *)(PcAddress)end);
+}
+
+// The 3D engine's ports, whose addresses in the game's literal pools move up to the host's alias, where the host sees
+// each access (port/nsp_mister/gx_ports.c): the FIFO and command ports, GXSTAT and the registers after it. Likewise
+// the other registers whose accesses do something at once: the timers, the VRAM banks, the divider and square root
+static int IsPort(unsigned int address) {
+    return (address >= 0x04000100u && address < 0x04000110u) || (address >= 0x04000240u && address < 0x0400024au) ||
+           (address >= 0x04000280u && address < 0x040002c0u) || (address >= 0x04000400u && address < 0x04000608u);
+}
+#define GX_ALIAS 0x07000000u // DOS_GX_ALIAS
+
+void dos_redirect_gx_ports(unsigned int start, unsigned int end) {
+    for (unsigned int at = (start + 3u) & ~3u; at + 4u <= end; at += 4) {
+        unsigned int code = *(const unsigned int *)(PcAddress)at;
+        // LDR Rd, [PC, #+-offset]
+        if ((code & 0x0f7f0000u) != 0x051f0000u) {
+            continue;
+        }
+        unsigned int offset = code & 0xfffu;
+        unsigned int from = (code & 0x00800000u) ? at + 8u + offset : at + 8u - offset;
+        if ((from & 3u) || from < start || from + 4u > end) {
+            continue;
+        }
+        unsigned int *literal = (unsigned int *)(PcAddress)from;
+        if (IsPort(*literal)) {
+            *literal += GX_ALIAS;
+        }
+    }
 }
 
 static void Fail(const char *message) {
@@ -123,6 +151,8 @@ void NitroMain(void) {
     if (!Load()) {
         return;
     }
+    dos_redirect_gx_ports(0x01ff8000u, 0x02000000u);
+    dos_redirect_gx_ports(Read32(0x28), Read32(0x28) + Read32(0x2c));
     Patch();
     dos_clear_code_cache(0x01ff8000u, 0x02000000u);
     dos_clear_code_cache(0x02000000u, 0x02400000u);

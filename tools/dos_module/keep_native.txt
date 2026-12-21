@@ -27,3 +27,8 @@ OS_VSPrintf
 OS_VSNPrintf
 OS_SPrintf
 OS_SNPrintf
+
+# These store to the 3D FIFO at the address the game passes, which is the host's alias (port/nsp_mister/gx_ports.c):
+# only the game's own instructions can be redirected there
+GX_SendFifo48B
+GXi_NopClearFifo128_
