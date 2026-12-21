@@ -366,6 +366,19 @@ core was full and the other about 85% idle. The profile: mixer 14%, 3D commands 
   go through a double (60 million random divisions checked).
 - Checked over 4,000 frames against the build before: same sound to the byte, same memory, polygons and pictures.
 
+**Fourth MiSTer run** (2026-12-21): 42,000 frames of play without a crash. `measure` holds 59-60 frames/s; in play the
+heavy rooms run at 41-50, the rest at 54-60. In those rooms the drawing was the limit: its 3D part took 12-17 ms on the
+second core, where the same kind of room took 4-5 ms on the first.
+
+**Speed, third round** (2026-12-21):
+- MiSTer's main program fills the second core with a polling loop. It yields to Pinedra's own threads, which run at nice
+  -10, but shared the core evenly with our drawing thread at the normal priority. That thread now runs at -10 too.
+- Of the texture banks and palettes, only the parts that the frame's polygons use are copied (the copy took 2 ms a frame).
+- `run_dos.sh replay dos-<time>` plays a run of the user's again on the MiSTer and profiles it from frame 6,500 on, as
+  `measure` never reaches the heavy rooms. Samples now carry their core.
+- Checked over 7,000 frames of two recorded runs: the same textures, vertices and draws as before, and the same sound.
+  The gain is to be measured on the MiSTer. Next: the game's thread itself, ~14-16 ms in the heavy rooms by estimate.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking

@@ -4,6 +4,8 @@
 #   sh /media/fat/dos-native/run_dos.sh measure  plays by itself to the first fight (~3.5 min) and notes where the time goes
 #                                                 from the first street on; leave the controller alone. It starts
 #                                                 without a save and never touches yours
+#   sh /media/fat/dos-native/run_dos.sh replay dos-<time>  plays a run of yours again from its .inputs and .sav (up to
+#                                                 frame 15000, ~5 min) and notes where the time goes; same rules
 # Needs your own ROM (USA) in this folder as "Castlevania - Dawn of Sorrow (USA).nds". It is read, never changed; your
 # save is the .sav file next to it.
 # The game's screen is shown at 2x (every DS pixel the same size), the other one small in the corner: Select+L hides it,
@@ -96,6 +98,20 @@ if [ "$SECS" = measure ]; then
   LINES_SHOWN=50 run "to the first fight, fixed clock" 300 NITROSDK_PC_FIXED_TIME=12:00 NITROSDK_PC_EXIT_FRAME=9300 \
     XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="$PRESSES" \
     DOS_PROFILE_FROM=5000 PCPROF_OUT="$WORK/profile"
+  [ -f "$WORK/profile" ] && cp "$WORK/profile" "$HERE/${NAME%.log}.profile"
+elif [ "$SECS" = replay ]; then
+  RUN="$HERE/$(basename "${2:-none}")"
+  RUN="${RUN%.inputs}"
+  [ -f "$RUN.inputs" ] || { echo "No such run: $RUN.inputs"; exit 1; }
+  CLOCK="$(sed -n 's/^clock //p' "$RUN.log" | head -n 1)"
+  echo "replay of $RUN, clock $CLOCK" >> "$LOG"
+  ln -s "$ROM" "$WORK/measure.nds"
+  ROM="$WORK/measure.nds"
+  [ -f "$RUN.sav" ] && cp "$RUN.sav" "$WORK/measure.sav"
+  PROFILE="$HERE/lib/libpcprof.so"
+  LINES_SHOWN=60 run "replay, fixed clock" 420 NITROSDK_PC_FIXED_TIME="$CLOCK" NITROSDK_PC_EXIT_FRAME=15000 \
+    XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="@$RUN.inputs" \
+    DOS_PROFILE_FROM=6500 PCPROF_OUT="$WORK/profile"
   [ -f "$WORK/profile" ] && cp "$WORK/profile" "$HERE/${NAME%.log}.profile"
 else
   # The DS's clock waits for the work. With the real clock a frame falls due every 16.7 ms whether or not the last one

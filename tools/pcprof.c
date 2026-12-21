@@ -2,11 +2,13 @@
 // A SIGPROF timer (CPU time, all threads) records the interrupted program
 // counter. At exit it writes the samples and the executable's load base, so the
 // PCs can be symbolized on the PC with llvm-symbolizer and the unstripped binary.
+// Bit 0 of a sample tells the core it ran on (0 or 1).
 //   PCPROF_OUT=/path/samples.txt  PCPROF_HZ=1000  LD_PRELOAD=./libpcprof.so ./program
 // SIGUSR2 clears the samples collected so far (the program raises it after
 // startup, so only the measured window is kept); rusage is reported as a delta.
 #define _GNU_SOURCE
 #include <link.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -33,6 +35,7 @@ static void on_prof(int sig, siginfo_t* info, void* uctx) {
 #else
     uintptr_t pc = 0;
 #endif
+    pc = (pc & ~(uintptr_t)1) | (sched_getcpu() == 1);
     uint32_t i = __atomic_fetch_add(&g_count, 1, __ATOMIC_RELAXED);
     if (i < MAX_SAMPLES) g_pcs[i] = pc;
     else __atomic_fetch_add(&g_dropped, 1, __ATOMIC_RELAXED);

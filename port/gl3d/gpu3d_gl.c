@@ -301,18 +301,35 @@ static bool sHeld;
 static int sMoves[4];      // the frames for which a bank is still copied
 static bool sCopied[4];    // whether the frame held has a copy of the bank
 static uint8_t sBankCopy[4][0x20000];
+// The parts of texture and palette memory that a frame's polygons use: only those are copied
+#define USED_TEXTURE 1024
+#define USED_PALETTE 256
+static uint8_t sUsedTexture[4][TEXTURE_SLOT_SIZE / USED_TEXTURE], sUsedPalette[6][PALETTE_SLOT_SIZE / USED_PALETTE];
 // The bank is taken away now. Whether the frame held can go on being drawn meanwhile
 bool dos_gl3d_bank_moves(int bank) {
     sMoves[bank] = 60;
     return sCopied[bank];
 }
-void dos_gl3d_hold(void) {
+static void MarkUsed(const Gpu3dPolygonList *list);
+static void CopyUsed(uint8_t *to, const uint8_t *from, const uint8_t *used, int count, uint32_t size) {
+    for (int i = 0; i < count; i++) {
+        const int first = i;
+        while (i < count && used[i]) {
+            i++;
+        }
+        if (i > first) {
+            memcpy(to + (uint32_t)first * size, from + (uint32_t)first * size, (uint32_t)(i - first) * size);
+        }
+    }
+}
+void dos_gl3d_hold(const Gpu3dPolygonList *list) {
     static uint8_t palettes[6][PALETTE_SLOT_SIZE];
     ReadRegs();
     FindSlots();
+    MarkUsed(list);
     for (int i = 0; i < 6; i++) {
         if (sPal[i] != NULL) {
-            memcpy(palettes[i], sPal[i], PALETTE_SLOT_SIZE);
+            CopyUsed(palettes[i], sPal[i], sUsedPalette[i], PALETTE_SLOT_SIZE / USED_PALETTE, USED_PALETTE);
             sPal[i] = palettes[i];
         }
     }
@@ -320,7 +337,7 @@ void dos_gl3d_hold(void) {
         sCopied[bank] = false;
         for (int slot = 0; slot < 4 && sMoves[bank] > 0; slot++) {
             if (sTex[slot] == pc_vram_bank((PcVramBank)bank)) {
-                memcpy(sBankCopy[bank], sTex[slot], sizeof sBankCopy[bank]);
+                CopyUsed(sBankCopy[bank], sTex[slot], sUsedTexture[slot], TEXTURE_SLOT_SIZE / USED_TEXTURE, USED_TEXTURE);
                 sTex[slot] = sBankCopy[bank];
                 sCopied[bank] = true;
             }
@@ -474,8 +491,38 @@ static uint32_t HashRange(bool palette, uint32_t address, uint32_t length, uint3
     return h;
 }
 
+static const int kBits[8] = {0, 8, 2, 4, 8, 2, 8, 16}; // a texel's, by format
+
+static void MarkUsed(const Gpu3dPolygonList *list) {
+    static const uint32_t kPalette[8] = {0, 64, 8, 32, 512, 0, 16, 0}; // bytes, as HashTexture reads them
+    uint32_t param = 0, palette = 0;
+    memset(sUsedTexture, 0, sizeof sUsedTexture);
+    memset(sUsedPalette, 0, sizeof sUsedPalette);
+    for (int i = 0; i < list->count; i++) {
+        const Gpu3dPolygon *p = &list->polygons[i];
+        if (p->texImage == param && p->paletteBase == palette) {
+            continue;
+        }
+        param = p->texImage;
+        palette = p->paletteBase;
+        const TexInfo t = InfoOf(param, palette);
+        if (t.format == 5) { // its blocks' indices lie elsewhere, and reach any palette
+            memset(sUsedTexture, 1, sizeof sUsedTexture);
+            memset(sUsedPalette, 1, sizeof sUsedPalette);
+            return;
+        }
+        const uint32_t size = (uint32_t)(t.width * t.height * kBits[t.format]) / 8;
+        for (uint32_t a = t.base / USED_TEXTURE; size > 0 && a <= (t.base + size - 1) / USED_TEXTURE; a++) {
+            sUsedTexture[(a / (TEXTURE_SLOT_SIZE / USED_TEXTURE)) & 3][a % (TEXTURE_SLOT_SIZE / USED_TEXTURE)] = 1;
+        }
+        const uint32_t colors = kPalette[t.format];
+        for (uint32_t a = t.palette / USED_PALETTE; colors > 0 && a <= (t.palette + colors - 1) / USED_PALETTE; a++) {
+            sUsedPalette[(a / (PALETTE_SLOT_SIZE / USED_PALETTE)) % 6][a % (PALETTE_SLOT_SIZE / USED_PALETTE)] = 1;
+        }
+    }
+}
+
 static uint32_t HashTexture(const TexInfo *t) {
-    static const int kBits[8] = {0, 8, 2, 4, 8, 2, 8, 16};
     uint32_t texels = (uint32_t)(t->width * t->height);
     uint32_t h = HashRange(false, t->base, texels * kBits[t->format] / 8, 2166136261u);
     switch (t->format) {

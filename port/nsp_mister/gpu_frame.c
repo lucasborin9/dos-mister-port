@@ -26,7 +26,7 @@ void dos_gl_frame_start(void);
 void dos_gl3d_set_composite(int on);
 void dos_gl3d_set_view(float x, float y, float kx, float ky, const int box[4]);
 void dos_gl3d_draw(const Gpu3dPolygonList *list);
-void dos_gl3d_hold(void);
+void dos_gl3d_hold(const Gpu3dPolygonList *list);
 
 #define IO16(a) (*(volatile uint16_t *)(uintptr_t)(a))
 #define IO32(a) (*(volatile uint32_t *)(uintptr_t)(a))
@@ -277,7 +277,7 @@ bool dos_gpu_frame_take(const DosPlace *places, int count, const uint32_t *softw
     sJob.picture = software;
     sJob.list = pc_gpu3d_rendered;
     CopyMemory();
-    dos_gl3d_hold();
+    dos_gl3d_hold(sJob.list);
     // What stays in place without the host's guard: the software picture, the banks shown as a picture or holding
     // extended palettes
     bool alone = !sSoftware[0] && !sSoftware[1];

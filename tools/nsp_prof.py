@@ -62,8 +62,9 @@ code = re.search(r"LOAD\s+0x\w+ 0x(\w+) 0x\w+ 0x(\w+) 0x\w+ R E", flags)
 host_code = int(code[1], 16), int(code[1], 16) + int(code[2], 16)
 arm9 = game("symbols.txt", "itcm/symbols.txt")
 MAIN_END = 0x0219E000  # the overlays start past it
-parts, functions = collections.Counter(), collections.Counter()
+parts, functions, second = collections.Counter(), collections.Counter(), collections.Counter()
 for pc in pcs:
+    core, pc = pc & 1, pc & ~1  # bit 0: the core
     if 0x01FF0000 <= pc < 0x01FF8000:
         part, name = "game", "jumps to the module"
     elif host_code[0] <= pc < host_code[1]:
@@ -80,9 +81,13 @@ for pc in pcs:
         else:
             part = name = lib
     parts[part] += 1
+    second["all samples"] += core
+    second[part] += core
+    second[f"{part}: {name}"] += core
     functions[f"{part}: {name}"] += 1
 print("\n".join(head))
+print(f"on the second core: {100 * second['all samples'] / len(pcs):.1f}%; the last column is each row's share there")
 for table, top in ((parts, 20), (functions, a.top)):
     print()
     for k, v in table.most_common(top):
-        print(f"{100 * v / len(pcs):6.2f}% {v:7d}  {k}")
+        print(f"{100 * v / len(pcs):6.2f}% {v:7d} {100 * second[k] / v:4.0f}%  {k}")

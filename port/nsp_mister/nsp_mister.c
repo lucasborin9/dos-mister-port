@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -237,6 +238,11 @@ static void *DrawThread(void *unused) {
     CPU_ZERO(&second);
     CPU_SET(1, &second);
     sched_setaffinity(0, sizeof second, &second);
+    // MiSTer's main program fills that core with a polling loop, which yields to Pinedra's own threads by their priority
+    // (its dev.c, dev_thread_nice). Without the same one, this thread lost half its time to it
+    if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -10) != 0 && !Fake()) {
+        fprintf(stderr, "dos-mister: the drawing thread's priority stays as it is: %s\n", strerror(errno));
+    }
     for (;;) {
         Wait(&sStart);
         DrawAndSwap();
