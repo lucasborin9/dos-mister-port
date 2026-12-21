@@ -1,5 +1,5 @@
 diff --git a/host/crash.c b/host/crash.c
-index 5523ea7..d9dc688 100644
+index 5523ea7..cc0e6d4 100644
 --- a/host/crash.c
 +++ b/host/crash.c
 @@ -129,6 +129,20 @@ static void PrintBacktrace(void) {
@@ -23,7 +23,7 @@ index 5523ea7..d9dc688 100644
  static void Report(int signal, siginfo_t *info, void *context) {
      // A VRAM access under a mapping still to be applied is no crash: applying it lets the access go ahead
      if (signal == SIGSEGV && pc_vram_handle_fault((uintptr_t)info->si_addr)) {
-@@ -141,6 +155,16 @@ static void Report(int signal, siginfo_t *info, void *context) {
+@@ -141,6 +155,50 @@ static void Report(int signal, siginfo_t *info, void *context) {
  #endif
      fprintf(stderr, "Crashed with signal %d (%s) at address %p. Backtrace, as object+offset:\n", signal,
              strsignal(signal), info->si_addr);
@@ -33,6 +33,40 @@ index 5523ea7..d9dc688 100644
 +        const mcontext_t *m = &((const ucontext_t *)context)->uc_mcontext;
 +        fprintf(stderr, "  pc %08lx lr %08lx sp %08lx cpsr %08lx r0 %08lx r1 %08lx r2 %08lx r3 %08lx\n", m->arm_pc,
 +                m->arm_lr, m->arm_sp, m->arm_cpsr, m->arm_r0, m->arm_r1, m->arm_r2, m->arm_r3);
++        // The words on the stack that point into the game's code, newest first: the calls it came through when the
++        // link register no longer says
++        fprintf(stderr, "  r4 %08lx r5 %08lx r6 %08lx r7 %08lx r8 %08lx r9 %08lx r10 %08lx fp %08lx ip %08lx\n", m->arm_r4,
++                m->arm_r5, m->arm_r6, m->arm_r7, m->arm_r8, m->arm_r9, m->arm_r10, m->arm_fp, m->arm_ip);
++        fprintf(stderr, "  below sp:");
++        for (long i = -24; i < 0; i++) {
++            fprintf(stderr, " %08lx", ((const unsigned long *)m->arm_sp)[i]);
++        }
++        fprintf(stderr, "\n");
++        fprintf(stderr, "  code addresses below sp (offset from sp):");
++        for (long i = -256; i < 0; i++) {
++            unsigned long word = ((const unsigned long *)m->arm_sp)[i];
++            Dl_info info;
++            if (word >= 0x01ff8000ul && word < 0x02400000ul) {
++                fprintf(stderr, " %08lx@%ld", word, i * 4);
++            } else if (word > 0x10000ul && dladdr((void *)word, &info) && info.dli_sname != NULL &&
++                       word - (unsigned long)info.dli_saddr < 0x2000) {
++                fprintf(stderr, " %s+%lx@%ld", info.dli_sname, word - (unsigned long)info.dli_saddr, i * 4);
++            }
++        }
++        fprintf(stderr, "\n");
++        fprintf(stderr, "  game code addresses on the stack:");
++        for (unsigned long i = 0; i < 160; i++) {
++            unsigned long word = ((const unsigned long *)m->arm_sp)[i];
++            if (word >= 0x01ff8000ul && word < 0x02400000ul) {
++                fprintf(stderr, " %08lx@%lu", word, i * 4);
++            } else {
++                Dl_info info;
++                if (word > 0x10000ul && dladdr((void *)word, &info) && info.dli_sname != NULL) {
++                    fprintf(stderr, " %s+%lx@%lu", info.dli_sname, word - (unsigned long)info.dli_saddr, i * 4);
++                }
++            }
++        }
++        fprintf(stderr, "\n");
 +        Where("pc", m->arm_pc);
 +        Where("lr", m->arm_lr);
 +    }
@@ -40,7 +74,7 @@ index 5523ea7..d9dc688 100644
      PrintBacktrace();
      pc_lcd_report(stderr);
      _exit(128 + signal);
-@@ -150,13 +174,19 @@ static void Report(int signal, siginfo_t *info, void *context) {
+@@ -150,13 +208,19 @@ static void Report(int signal, siginfo_t *info, void *context) {
  // crash: the backtrace shows where the main thread, which runs the game, was when it was stopped
  static void Stop(int signal, siginfo_t *info, void *context) {
      (void)info;
@@ -587,6 +621,28 @@ index 0ffe018..b8e5099 100644
      if (sDevice == NULL) {
          return -1;
      }
+diff --git a/sdk/nitro/arm7/snd.c b/sdk/nitro/arm7/snd.c
+index b6a3fd8..a742754 100644
+--- a/sdk/nitro/arm7/snd.c
++++ b/sdk/nitro/arm7/snd.c
+@@ -137,7 +137,16 @@ static void Execute(const SNDCommand *command) {
+     const uintptr_t *ptr = command->arg;
+     const u32 arg[4] = {(u32)ptr[0], (u32)ptr[1], (u32)ptr[2], (u32)ptr[3]};
+ 
+-    switch (command->id) {
++    u32 id = (u32)command->id;
++
++#if !defined(SDK_THREAD_INFINITY)
++    // NitroSDK before 3.0 (dos-mister: DoS) has no SND_COMMAND_PREPARE_SEQ and SND_COMMAND_START_PREPARED_SEQ, so
++    // its commands from SND_COMMAND_PAUSE_SEQ on are numbered two lower
++    if (id >= SND_COMMAND_PREPARE_SEQ) {
++        id += 2;
++    }
++#endif
++    switch (id) {
+     case SND_COMMAND_SHARED_WORK:
+         sSharedWork = (SNDSharedWork *)ptr[0];
+         pc_snd_seq_set_shared_work(sSharedWork);
 diff --git a/sdk/nitro/os/os_context.c b/sdk/nitro/os/os_context.c
 index 4254dec..64764ee 100644
 --- a/sdk/nitro/os/os_context.c

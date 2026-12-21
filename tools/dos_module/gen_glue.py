@@ -101,12 +101,15 @@ def main():
             patches.append((name, addr, fn))
     # Extra patches by address, for functions the decomp hasn't named
     for key, fn in sorted(extra.items()):
-        if key.startswith("0x"):
+        if key.startswith("0x") and key.endswith("+"):
+            # A point inside a function, for debugging: the patch replaces the instruction there
+            patches.append((f"point_{key[2:-1]}", int(key[2:-1], 16), fn))
+        elif key.startswith("0x"):
             addr = int(key, 16)
             if addr not in functions:
                 raise SystemExit(f"extra_patches: {key} is no function's address in the decomp's symbols")
             patches.append((f"func_{addr:08x}", functions[addr], fn))
-    missing_extra = sorted(n for n in extra if n not in game and not n.startswith("0x"))
+    missing_extra = sorted(n for n in extra if n not in game and not n.startswith("0x"))  # 0x...+ are points
 
     veneers, stubs = [], []
     for name in sorted(weak_data):
