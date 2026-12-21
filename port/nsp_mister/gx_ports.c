@@ -18,6 +18,7 @@
 
 void *pc_reg_storage(uintptr_t addr);
 void pc_gpu3d_flush(void);
+void pc_gpu3d_port_write(uintptr_t addr, uint32_t word);
 void pc_dma_run_pending(void);
 void pc_vram_sync(void);
 
@@ -60,6 +61,10 @@ static void Store(uint32_t address, uint32_t value, int size) {
     bool vram = false;
     if (address - ALIAS_FIRST < ALIAS_END - ALIAS_FIRST) {
         uint32_t reg = address - DOS_GX_ALIAS;
+        if (size == 4 && reg >= 0x04000400u && reg < 0x040005ccu) {
+            pc_gpu3d_port_write(reg, value);
+            return;
+        }
         vram = reg >= 0x04000240u && reg < 0x0400024au;
         // The banks' registers and the divider's are plain storage, by byte
         address = (uint32_t)(uintptr_t)pc_reg_storage(reg);

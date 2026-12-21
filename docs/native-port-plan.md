@@ -325,11 +325,25 @@ Still to do: measure on the MiSTer (`run_dos.sh measure`); frames against the re
     stores, which the host sees only at its next register access. By then the SDK's own dummy transfer, which follows
     each one on channel 0, had taken its place: sprite sheets put in 1D order that way came out blank. The four
     functions that start a channel are now patched to do the transfer before returning (`dos_dma_set_params`).
+  - Checked over 9,300 frames to the first soul, and with the START menu opened and closed: the software and the GPU
+    pictures agree (44 frames, at least 99.998% of the pixels within 16/255 at the DS's size).
 - Whole-number scaling is the default now: the game's screen at 2x, the other at half size in the corner
   (`DOS_SCALE=fill` for 2.5x). `run_dos.sh` keeps the buttons pressed and the save at the start next to the log, so a
   run can be played again on the PC (`NITROSDK_PC_AUTOPRESS=@file`, the clock time from the log).
-  - Checked over 9,300 frames to the first soul, and with the START menu opened and closed: the software and the GPU
-    pictures agree (44 frames, at least 99.998% of the pixels within 16/255 at the DS's size).
+
+**Speed, first round** (2026-12-21). `run_dos.sh measure` now plays to the first fight with `tools/pcprof.c` loaded and
+brings back a profile; `tools/nsp_prof.py` reads it. Under qemu, 89% of the samples of the street and fight are in the
+host, not the game's code. Changed, with the same results bit for bit:
+- The DS clock (`lcd.c`): several 64-bit divisions at every register access, now none for small steps. The time since the
+  vblank's work shared a cache with the time itself, and each reading threw the other out.
+- The mixer: one 64-bit division per channel and output sample, now one in double.
+- The divider and square root: worked out again at each half of a result's reading, now only for new operands.
+- Geometry: matrices and vertices in NEON, identity rows copied, no clipping for polygons inside every plane.
+- A store to a 3D port goes straight to the command intake; a DMA to the FIFO reads its list directly.
+
+Checked over 9,300 frames, old build against new: the sound (106 s) and the recorded frames, polygon lists and memory
+included, are the same to the byte. CPU time from the first street on: 57.7 s before, 47.6 s after, under qemu, which
+says little about the Cortex-A9's own times. To be measured on the MiSTer.
 
 ## M3: 2D on Pinedra (2026-12-20)
 
