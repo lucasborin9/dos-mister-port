@@ -61,7 +61,7 @@ __attribute__((constructor)) static void pcprof_start(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_prof;
-    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK; // DoS's own threads have small stacks
     sigemptyset(&sa.sa_mask);
     sigaction(SIGPROF, &sa, NULL);
     signal(SIGUSR2, on_reset);

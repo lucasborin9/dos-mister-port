@@ -219,6 +219,17 @@ void dos_nsp_mister_present(const uint32_t *frame) {
         }
     }
     LogSpeed(frame);
+    // DOS_PROFILE_FROM=<frame>, with tools/pcprof.c loaded: the samples count from that DS frame on
+    static long profileFrom = -1;
+    if (profileFrom < 0) {
+        const char *from = getenv("DOS_PROFILE_FROM");
+        profileFrom = from != NULL ? strtol(from, NULL, 10) : 0;
+    }
+    if (profileFrom > 0 && pc_lcd_frame_count() >= (unsigned long)profileFrom) {
+        profileFrom = 0;
+        fprintf(stderr, "[dos-speed] profile from frame %u\n", pc_lcd_frame_count());
+        raise(SIGUSR2);
+    }
     if (sGpuFrames) {
         const double t0 = Wall();
         if (!FakeGpu()) {

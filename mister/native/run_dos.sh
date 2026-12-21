@@ -1,9 +1,9 @@
 #!/bin/sh
 # Dawn of Sorrow on NitroSDK-PC's host on the MiSTer, drawn by the GPU (M6).
 #   sh /media/fat/dos-native/run_dos.sh [seconds, default 180]
-#   sh /media/fat/dos-native/run_dos.sh measure  plays by itself to the first street (~2.5 min), then 40 s with the real
-#                                                 clock; leave the controller alone. It starts without a save and
-#                                                 never touches yours
+#   sh /media/fat/dos-native/run_dos.sh measure  plays by itself to the first fight (~3.5 min) and notes where the time goes
+#                                                 from the first street on; leave the controller alone. It starts
+#                                                 without a save and never touches yours
 # Needs your own ROM (USA) in this folder as "Castlevania - Dawn of Sorrow (USA).nds". It is read, never changed; your
 # save is the .sav file next to it.
 # The game's screen is shown at 2x (every DS pixel the same size), the other one small in the corner: Select+L hides it,
@@ -73,7 +73,7 @@ run() {
     NITROSDK_PC_INTERPOLATE=off \
     PND_HUD="${PND_HUD:-1}" DOS_SCREENS="${DOS_SCREENS:-pip}" \
     NITROSDK_PC_ROM_PATCH="$HERE/dos_no_required_touch_screen_v1.1.ips" "$@" \
-    timeout -s USR1 -k 5 "$T" "$HERE/nitrosdk-pc" "$HERE/dos_module.so" "$ROM" >> "$LOG" 2>&1 &
+    timeout -s USR1 -k 5 "$T" ${PROFILE:+env "LD_PRELOAD=$PROFILE"} "$HERE/nitrosdk-pc" "$HERE/dos_module.so" "$ROM" >> "$LOG" 2>&1 &
   GAME=$!
   wait $GAME
   echo "exit code $?" >> "$LOG"
@@ -83,7 +83,7 @@ run() {
 }
 
 if [ "$SECS" = measure ]; then
-  # The same presses as the tests on the PC: a new game, the story, the first street. The DS's clock waits for the
+  # The same presses as the tests on the PC: a new game, the story, the first street and its first fight. The DS's clock waits for the
   # work, so they land on the same frames every time. The save goes next to the ROM's name, so the ROM gets one in
   # $WORK: the run starts without a save, and yours stays as it is
   { uname -a; ls -la "$HERE"; } >> "$LOG" 2>&1
@@ -91,10 +91,12 @@ if [ "$SECS" = measure ]; then
   ROM="$WORK/measure.nds"
   PRESSES="1300:START"
   F=1600; while [ $F -le 3400 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 200)); done
-  F=3700; while [ $F -le 6900 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 300)); done
-  LINES_SHOWN=40 run "to the first street, fixed clock" 200 NITROSDK_PC_FIXED_TIME=12:00 NITROSDK_PC_EXIT_FRAME=7000 \
-    XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="$PRESSES"
-  LINES_SHOWN=10 run "real clock" 40 XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK"
+  F=3700; while [ $F -le 9200 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 100)); done
+  PROFILE="$HERE/lib/libpcprof.so"
+  LINES_SHOWN=50 run "to the first fight, fixed clock" 300 NITROSDK_PC_FIXED_TIME=12:00 NITROSDK_PC_EXIT_FRAME=9300 \
+    XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="$PRESSES" \
+    DOS_PROFILE_FROM=5000 PCPROF_OUT="$WORK/profile"
+  [ -f "$WORK/profile" ] && cp "$WORK/profile" "$HERE/${NAME%.log}.profile"
 else
   # The DS's clock waits for the work. With the real clock a frame falls due every 16.7 ms whether or not the last one
   # is done, and while frames take longer than that the game's own code hardly gets to run: a black screen

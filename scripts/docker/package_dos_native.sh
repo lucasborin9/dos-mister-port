@@ -20,6 +20,10 @@ rm -rf "$OUT"; mkdir -p "$OUT/lib" "$OUT/core"
 cp "$SRC/nsp-armhf" "$OUT/nitrosdk-pc"
 cp "$SRC/dos_module.so" "$OUT/dos_module.so"
 docker exec "$NAME" llvm-strip-20 /port/dist/dos-native/nitrosdk-pc /port/dist/dos-native/dos_module.so
+# The same two with their symbols, for the profile that run_dos.sh measure brings back (tools/nsp_prof.py)
+mkdir -p "$SRC/packaged"; cp "$SRC/nsp-armhf" "$SRC/dos_module.so" "$SRC/packaged/"
+docker exec "$NAME" clang-20 $TARGET -O2 -shared -fPIC -fuse-ld=lld-20 -o /port/dist/dos-native/lib/libpcprof.so \
+  /port/tools/pcprof.c
 cp "$PORT/patches/dos_no_required_touch_screen_v1.1.ips" "$OUT/"
 sed 's/\r$//' "$PORT/mister/native/run_dos.sh" > "$OUT/run_dos.sh"
 # Pinedra's driver (LGPL) and core (GPL) from the SDK release, as its ports ship them: never in the repository

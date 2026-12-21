@@ -27,4 +27,5 @@ pcprof-live-*.txt
 # What run_dos.sh leaves for sending back
 dos-*.log
 dos-*.inputs
+dos-*.profile
 dos-*.sav
