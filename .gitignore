@@ -23,3 +23,8 @@ profile-live-*.log
 pcprof-live-*.txt
 # Duplicate of patches/dos_no_required_touch_screen_v1.1.ips
 /dos_no_required_touch_screen_v1.1.ips
+
+# What run_dos.sh leaves for sending back
+dos-*.log
+dos-*.inputs
+dos-*.sav

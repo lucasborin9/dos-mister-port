@@ -174,9 +174,9 @@ int dos_card_program_backup(u32 offset, u32 memory, u32 len, DosCardCallback cal
 
 // The four functions through which the game's SDK starts a DMA channel (ITCM, 0x01ffe25c-0x01ffe3b7): source,
 // destination, then the control word. The DS runs the transfer as the last store lands. The host sees the stores of
-// the game's ARM code only at its next register access: until then a second transfer took the first one's place (the
-// SDK itself does that to channel 0, with a word from 0 to 0 after each), and the game's wait for the enable bit went
-// on until the host's stall check, ~4 ms. So the transfer is done here, before returning
+// the game's ARM code only at its next register access, here when the function turns interrupts back on: by then the
+// SDK's own dummy transfer (a word from 0 to 0, put on channel 0 after each real one) had taken the real one's place.
+// So the transfer is done here, before returning
 #define DMA_REG(no, i) (*(volatile u32 *)(0x040000b0u + 12 * (no) + 4 * (i)))
 #define DMA_ENABLE 0x80000000u
 #define DMA_IRQ 0x40000000u

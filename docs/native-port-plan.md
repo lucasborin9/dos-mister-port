@@ -322,9 +322,12 @@ Still to do: measure on the MiSTer (`run_dos.sh measure`); frames against the re
   - No music or sound effects: the host's sound processor didn't know command 0 (prepare and start a sequence).
   - "Save failed": the backup wrapper gave `CARDi_RequestStreamCommand` its source and destination swapped.
   - HP/MP display, item box, dialog borders and damage numbers blank: the game's ARM code starts DMAs with plain
-    stores, which the host sees only at its next register access. The SDK's many small transfers in a row (sprite
-    sheets put in 1D order, 32 bytes at a time) took each other's place and were lost. The four functions that start a
-    channel are now patched to do the transfer before returning (`dos_dma_set_params`).
+    stores, which the host sees only at its next register access. By then the SDK's own dummy transfer, which follows
+    each one on channel 0, had taken its place: sprite sheets put in 1D order that way came out blank. The four
+    functions that start a channel are now patched to do the transfer before returning (`dos_dma_set_params`).
+- Whole-number scaling is the default now: the game's screen at 2x, the other at half size in the corner
+  (`DOS_SCALE=fill` for 2.5x). `run_dos.sh` keeps the buttons pressed and the save at the start next to the log, so a
+  run can be played again on the PC (`NITROSDK_PC_AUTOPRESS=@file`, the clock time from the log).
   - Checked over 9,300 frames to the first soul, and with the START menu opened and closed: the software and the GPU
     pictures agree (44 frames, at least 99.998% of the pixels within 16/255 at the DS's size).
 

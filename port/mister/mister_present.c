@@ -14,7 +14,9 @@
 //   DOS_PIP_SIZE=N              the small screen's width, percent of the big one's (default 25)
 //   DOS_PIP_CORNER=tl|tr|bl|br  its corner (default tr)
 //   DOS_PIP_MAIN=top|bottom     which screen is the big one (default bottom, where the game plays)
-//   DOS_SCALE=fill|int          fill the window (2.5x) or the largest whole scale (default fill)
+//   DOS_SCALE=int|fill          the largest whole scale, every DS pixel the same size (default: 512 x 384 for one
+//                               screen, the small one at half size in the window's corner, DOS_PIP_SIZE ignored), or
+//                               fill the window (2.5x)
 //   DOS_VSYNC=0|1               swaps wait for the screen (default 1)
 //   DOS_MISTER_3D=0             keeps the 3D layer in software
 //   DOS_MISTER_AUDIO=0          no sound to /dev/MrAudio
@@ -191,7 +193,7 @@ static bool Open(void) {
         sShowSecond = false;
     }
     strncpy(sCorner, Env("DOS_PIP_CORNER", "tr"), 2);
-    sIntScale = !strcmp(Env("DOS_SCALE", "fill"), "int");
+    sIntScale = strcmp(Env("DOS_SCALE", "int"), "fill") != 0;
     sHotkeys = strcmp(Env("DOS_HOTKEYS", "1"), "0") != 0;
 
     p_GenTextures(T_COUNT, sTex);
@@ -529,6 +531,14 @@ static void Place(Rect rect[2], bool shown[2]) {
         float w = rect[main].w * sPipSize / 100.0f, h = w * DS_H / DS_W, m = 8.0f;
         float x = sCorner[1] == 'l' ? rect[main].x + m : rect[main].x + rect[main].w - w - m;
         float y = sCorner[0] == 'b' ? rect[main].y + rect[main].h - h - m : rect[main].y + m;
+        if (sIntScale) {
+            // Half the DS's size, mostly in the border the big screen leaves, clear of a CRT's overscan. Whole even
+            // places: with PND_240P=1 (240 lines on a 15 kHz CRT) the big screen's lines are the CRT's
+            w = DS_W / 2;
+            h = DS_H / 2;
+            x = sCorner[1] == 'l' ? 16 : WINDOW_W - w - 16;
+            y = sCorner[0] == 'b' ? WINDOW_H - h - 16 : 16;
+        }
         rect[second] = (Rect){x, y, w, h};
         shown[0] = shown[1] = true;
         break;

@@ -6,7 +6,11 @@
 #                                                 never touches yours
 # Needs your own ROM (USA) in this folder as "Castlevania - Dawn of Sorrow (USA).nds". It is read, never changed; your
 # save is the .sav file next to it.
-# DOS_GPU=0 draws on the CPU, as M5 did. DOS_SCREENS=stacked|side|top|bottom|pip picks the layout.
+# The game's screen is shown at 2x (every DS pixel the same size), the other one small in the corner: Select+L hides it,
+# Select+R swaps the two. DOS_SCREENS=pip|stacked|side|top|bottom picks the layout, DOS_SCALE=fill fills the screen
+# (2.5x, uneven pixels), PND_240P=1 gives a 15 kHz CRT 240 lines without interlace. DOS_GPU=0 draws on the CPU.
+# Your buttons are written next to the log (.inputs), with the save as it was at the start (.sav): the same run can
+# then be played again on the PC to find a fault
 # Don't set PND_WAKE_KB: the driver of SDK 0.5.83 then hangs when a frame's GL calls fill a 4 KB batch exactly
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SECS="${1:-180}"
@@ -46,6 +50,7 @@ finish() {
   fi
   echo "Back to MiSTer's menu ..." | tee -a "$LOG"
   mister_cmd "load_core /media/fat/menu.rbf"
+  [ -f "$WORK/inputs" ] && cp "$WORK/inputs" "$HERE/${NAME%.log}.inputs"
   cp "$LOG" "$HERE/$NAME" && rm -rf "$WORK"
   rm -rf "$LOCK"
   echo "Send back: $HERE/$NAME"
@@ -66,7 +71,7 @@ run() {
   echo "== $TITLE, $T s" | tee -a "$LOG"
   env LD_LIBRARY_PATH="$HERE/lib" XDG_CONFIG_HOME="$HERE/config" XDG_STATE_HOME="$HERE/state" DOS_MISTER_PINEDRA=1 \
     NITROSDK_PC_INTERPOLATE=off \
-    PND_HUD="${PND_HUD:-1}" DOS_SCREENS="${DOS_SCREENS:-stacked}" \
+    PND_HUD="${PND_HUD:-1}" DOS_SCREENS="${DOS_SCREENS:-pip}" \
     NITROSDK_PC_ROM_PATCH="$HERE/dos_no_required_touch_screen_v1.1.ips" "$@" \
     timeout -s USR1 -k 5 "$T" "$HERE/nitrosdk-pc" "$HERE/dos_module.so" "$ROM" >> "$LOG" 2>&1 &
   GAME=$!
@@ -93,5 +98,9 @@ if [ "$SECS" = measure ]; then
 else
   # The DS's clock waits for the work. With the real clock a frame falls due every 16.7 ms whether or not the last one
   # is done, and while frames take longer than that the game's own code hardly gets to run: a black screen
-  run "Dawn of Sorrow" "$SECS" NITROSDK_PC_FIXED_TIME="$(date +%H:%M)"
+  CLOCK="$(date +%H:%M)"
+  echo "clock $CLOCK" >> "$LOG"
+  SAVE="${ROM%.nds}.sav"
+  [ -f "$SAVE" ] && cp "$SAVE" "$HERE/${NAME%.log}.sav"
+  run "Dawn of Sorrow" "$SECS" NITROSDK_PC_FIXED_TIME="$CLOCK" NITROSDK_PC_INPUT_LOG="$WORK/inputs"
 fi

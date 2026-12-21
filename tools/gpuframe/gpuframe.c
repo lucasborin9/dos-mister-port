@@ -6,8 +6,8 @@
 //
 //   gpuframe <file.dosf> [picture folder]
 // Environment:
-//   DOS_LAYOUT=1x|big|pip   the screens side by side at the DS's size (default), one at 2.5 times, or the MiSTer's
-//                           big screen with the small one over it (whose places are only compared at 1x and big)
+//   DOS_LAYOUT=1x|big|pip|int   the screens side by side at the DS's size (default), one at 2.5 times, or the MiSTer's
+//                           big screen with the small one over it, at 2.5x or 2x (only compared well at 1x and big)
 //   DOS_WINDOW=<frame>      writes the whole window at that frame as <folder>/window.ppm
 //   DOS_WORST=<n>           writes the n worst frames as <folder>/<frame>-<screen>.ppm: ours, software, difference
 // The recordings and pictures hold game data from the user's ROM: they stay out of the repository.
@@ -166,6 +166,9 @@ int main(int argc, char **argv) {
                 } else if (!strcmp(layout, "pip")) {
                     places[0] = (DosPlace){1, {0, 0, 640, 480}};
                     places[1] = (DosPlace){0, {472, 8, 160, 120}};
+                } else if (!strcmp(layout, "int")) {
+                    places[0] = (DosPlace){1, {64, 48, 512, 384}};
+                    places[1] = (DosPlace){0, {496, 16, 128, 96}};
                 }
                 dos_gpu_frame_draw(places, n, sTheirs);
                 spent += pass == 0 ? Now() - t0 : 0;
