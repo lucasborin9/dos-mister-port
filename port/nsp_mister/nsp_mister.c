@@ -7,6 +7,9 @@
 #include "gpu_frame.h"
 #include "mister_present.h"
 
+#include <dirent.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,6 +18,7 @@
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <time.h>
+#include <unistd.h>
 
 #define DS_W 256
 #define DS_H 192
@@ -96,6 +100,9 @@ static void LogSpeed(const uint32_t *frame) {
         if (sGpuFrames) {
             const DosGpuTimes *g = &g_dos_gpu_times;
             const G2glStats *d = &g_g2gl_stats;
+            unsigned long long gaps, dropped;
+            dos_mister_audio_stats(&gaps, &dropped);
+            fprintf(stderr, "; sound gaps %llu dropped %llu", gaps, dropped);
             fprintf(stderr, "; of it 2D %.2f 3D %.2f plan %.2f, swap %.2f ms; %.1f tiles %.1f pages %.1f sprites decoded "
                             "a frame, software A %llu B %llu\n",
                     (g->draw2d - was.draw2d) * 1000 / n, (g->draw3d - was.draw3d) * 1000 / n,
@@ -159,7 +166,58 @@ void dos_nsp_mister_draw(const uint32_t *software) {
     dos_gpu_frame_draw(places, count, software);
 }
 
+// A frame that doesn't come for this long means the game or the GPU's driver hangs
+#define HANG_SECONDS 10
+static _Atomic unsigned int sPresented;
+
+static void PrintProc(const char *task, const char *file) {
+    char path[300], text[200];
+    snprintf(path, sizeof(path), "/proc/self/task/%s/%s", task, file);
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        return;
+    }
+    const size_t n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = 0;
+    text[strcspn(text, "\n")] = 0;
+    fprintf(stderr, " %s [%s]", file, text);
+}
+
+// Ends a run that hangs, with what every thread is doing: which system call it sleeps in, and its CPU time. SIGUSR1
+// adds where the game was (the host's crash.c)
+static void *WatchFrames(void *unused) {
+    (void)unused;
+    unsigned int seen = sPresented;
+    for (int still = 0; still < HANG_SECONDS;) {
+        sleep(1);
+        const unsigned int now = sPresented;
+        still = now == seen ? still + 1 : 0;
+        seen = now;
+    }
+    fprintf(stderr, "\ndos-mister: no new frame for %d s after frame %u, stopping. The threads:\n", HANG_SECONDS, seen);
+    DIR *tasks = opendir("/proc/self/task");
+    for (struct dirent *e; tasks != NULL && (e = readdir(tasks)) != NULL;) {
+        if (e->d_name[0] != '.') {
+            fprintf(stderr, "  %s", e->d_name);
+            PrintProc(e->d_name, "wchan");
+            PrintProc(e->d_name, "syscall");
+            PrintProc(e->d_name, "stat");
+            fprintf(stderr, "\n");
+        }
+    }
+    kill(getpid(), SIGUSR1);
+    sleep(5);
+    _exit(1); // the main thread can't take the signal
+}
+
 void dos_nsp_mister_present(const uint32_t *frame) {
+    if (sPresented++ == 0) {
+        pthread_t watch;
+        if (pthread_create(&watch, NULL, WatchFrames, NULL) == 0) {
+            pthread_detach(watch);
+        }
+    }
     LogSpeed(frame);
     if (sGpuFrames) {
         const double t0 = Wall();

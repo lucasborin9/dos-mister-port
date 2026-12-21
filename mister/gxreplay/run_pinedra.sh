@@ -29,8 +29,8 @@ run() {   # run LABEL CAPTURE DUMP-PREFIX [VAR=VALUE ...]
 
 for CAP in "$HERE"/*.dosgx; do
   NAME="$(basename "$CAP" .dosgx)"
-  run "$NAME timing, scale 1"                 "$CAP" "$HERE/$NAME-t1" DOS_GL_READBACK=0 DOS_GL_SCALE=1 PND_STATS=1 PND_WAKE_KB=16
-  run "$NAME timing, scale 2"                 "$CAP" "$HERE/$NAME-t2" DOS_GL_READBACK=0 DOS_GL_SCALE=2 PND_STATS=1 PND_WAKE_KB=16
+  run "$NAME timing, scale 1"                 "$CAP" "$HERE/$NAME-t1" DOS_GL_READBACK=0 DOS_GL_SCALE=1 PND_STATS=1
+  run "$NAME timing, scale 2"                 "$CAP" "$HERE/$NAME-t2" DOS_GL_READBACK=0 DOS_GL_SCALE=2 PND_STATS=1
   run "$NAME timing, scale 1, driver inline"  "$CAP" "$HERE/$NAME-t0" DOS_GL_READBACK=0 DOS_GL_SCALE=1 PND_STATS=1 PND_THREAD=0
   run "$NAME accuracy (frames read back)"     "$CAP" "$HERE/$NAME-pnd" DOS_GL_READBACK=1 DOS_GL_SCALE=1 PND_MSAA=0
 done

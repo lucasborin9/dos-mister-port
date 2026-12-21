@@ -85,6 +85,8 @@ unsigned dos_gpu2d_front_index(void);
 bool dos_mister_audio_active(void);
 // Interleaved stereo 16-bit frames at the DS output rate (32768 Hz), resampled to 48 kHz and written.
 void dos_mister_audio_write(const int16_t *frames, uint32_t count);
+// Since the start: how often the output ran dry, and output frames dropped as the device was full
+void dos_mister_audio_stats(unsigned long long *gaps, unsigned long long *dropped);
 
 #ifdef __cplusplus
 }

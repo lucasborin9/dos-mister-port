@@ -654,6 +654,18 @@ static int sAudioFd = -1;
 static double sPhase; // the next output frame's position, in input frames from the current block's first
 static int16_t sLast[2];
 static unsigned long long sAudioFrames, sAudioDropped;
+static unsigned long long sAudioGaps;
+// /dev/MrAudio doesn't tell how much it still has to play, so that is counted here: the frames written less those
+// played since the last start from empty
+#define QUEUE_WANTED (OUT_RATE * 0.060)
+static double sQueueStart;      // when the device started from empty, in seconds; 0 before the first sound
+static double sQueueWritten;    // frames written since
+static double sRate = 1.0;      // how much faster than the DS's rate the sound is played
+
+void dos_mister_audio_stats(unsigned long long *gaps, unsigned long long *dropped) {
+    *gaps = sAudioGaps;
+    *dropped = sAudioDropped;
+}
 
 bool dos_mister_audio_active(void) {
     if (sAudioState == 0) {
@@ -676,7 +688,23 @@ void dos_mister_audio_write(const int16_t *in, uint32_t count) {
     if (sAudioState != 1 || count == 0) {
         return;
     }
-    const double step = DS_RATE / OUT_RATE;
+    // The output runs dry at the start and when a frame came late. It is then filled up with silence first, so that
+    // the next late frame has room; around that the sound is played up to 0.5% faster or slower to keep it there
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const double t = (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+    double queued = sQueueWritten - (t - sQueueStart) * OUT_RATE;
+    if (sQueueStart == 0 || queued <= 0) {
+        static const int16_t kSilence[(int)QUEUE_WANTED * 2];
+        sAudioGaps += sQueueStart != 0;
+        ssize_t w = write(sAudioFd, kSilence, sizeof(kSilence));
+        sQueueStart = t;
+        sQueueWritten = queued = w > 0 ? (double)(w / 4) : 0;
+    }
+    double wanted = queued / QUEUE_WANTED;
+    wanted = wanted < 0.995 ? 0.995 : wanted > 1.005 ? 1.005 : wanted;
+    sRate += (wanted - sRate) * 0.05;
+    const double step = DS_RATE / OUT_RATE * sRate;
     uint32_t n = 0;
     // Linear between neighbours; position -1 is the last frame of the block before
     while (n < 4096) {
@@ -699,11 +727,15 @@ void dos_mister_audio_write(const int16_t *in, uint32_t count) {
     }
     sLast[0] = in[(count - 1) * 2];
     sLast[1] = in[(count - 1) * 2 + 1];
-    if (n > 0) {
+    if (queued > QUEUE_WANTED * 4) {
+        // The game ran faster than the sound plays: dropped, as the delay would only grow
+        sAudioDropped += n;
+    } else if (n > 0) {
         // Never blocks: when the device is full (the game running faster than the sound plays), the rest is dropped
         ssize_t w = write(sAudioFd, out, n * 4);
         uint32_t written = w > 0 ? (uint32_t)w / 4 : 0;
         sAudioFrames += written;
+        sQueueWritten += written;
         sAudioDropped += n - written;
     }
 }

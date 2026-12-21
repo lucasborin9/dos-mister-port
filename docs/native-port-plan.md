@@ -297,6 +297,24 @@ nearer than the near plane vanished (the story's fades); translucent polygons wi
 
 Still to do: measure on the MiSTer (`run_dos.sh measure`); frames against the recomp.
 
+**First MiSTer run** (2026-12-21, `dos-20261221-094238.log`, stacked layout, 640x480):
+- Logos and title: 60 frames/s, 9.7–11 ms CPU a frame on all threads, 2D 0.47 ms, 3D 0.15–0.5 ms. Film: 2D 2.0 ms,
+  15.5 ms CPU, 51–60 frames/s. The first street wasn't reached.
+- It froze at frame 1574, our thread asleep in the swap for a wake-up from the driver's thread, with no message from
+  the driver, which reports a core that stops answering. The likely cause is a lost wake-up in SDK 0.5.83's driver
+  (`thread.c`) that only `PND_WAKE_KB` turns on: when the swap's record fills a 4 KB batch exactly, `publish_batch`
+  marks it published without waking the sleeping driver thread, and the `publish` after it finds nothing to do.
+  Reproduced with the driver's source and its emulated device (`tools/pnd_wake/wake_test.c`): 4096-byte frames hang at
+  the 3rd frame every time, and never without the setting. DoS's frames are 3–270 KB of calls and do hit the edge
+  (frame 2019 of the test route); the freeze at frame 1574 itself wasn't reproduced. All our scripts now leave
+  `PND_WAKE_KB` out.
+- A second start while the first hung shared the GPU and `/dev/MrAudio` (one program at a time) with it: the likely
+  cause of the loud crackling. `run_dos.sh` now refuses a second start, keeps its log in /tmp until a part ends, and
+  gives `measure` a ROM link of its own, so that your save isn't used.
+- The host ends a run by itself when no frame came for 10 s, with every thread's state in the log.
+- Sound: 60 ms in reserve, refilled with silence when it runs dry, and up to ±0.5% of speed to hold it there. The speed
+  line counts the gaps. On the PC with the emulated device: no gap in the 72 s of title and film.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
