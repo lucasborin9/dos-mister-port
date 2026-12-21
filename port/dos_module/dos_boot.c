@@ -76,6 +76,33 @@ void dos_redirect_gx_ports(unsigned int start, unsigned int end) {
     }
 }
 
+// Where the ROM's overlays go in memory, from its overlay table: that is how an overlay that has just been loaded is
+// told from data (dos_bios.c). FS_ClearOverlayImage invalidates the instruction cache before the overlay is read, so
+// that is too early to change its code; FS_StartOverlay flushes exactly the overlay's image once it is in place
+#define MAX_OVERLAYS 64u
+static struct {
+    unsigned int start, size;
+} sOverlays[MAX_OVERLAYS];
+static unsigned int sOverlayCount;
+
+static void ReadOverlayTable(void) {
+    unsigned int table = Read32(0x50), count = Read32(0x54) / 32u;
+    for (unsigned int i = 0; i < count && i < MAX_OVERLAYS; i++) {
+        sOverlays[i].start = Read32(table + i * 32u + 4u);
+        sOverlays[i].size = Read32(table + i * 32u + 8u);
+        sOverlayCount++;
+    }
+}
+
+int dos_is_overlay(unsigned int start, unsigned int size) {
+    for (unsigned int i = 0; i < sOverlayCount; i++) {
+        if (sOverlays[i].start == start && sOverlays[i].size == size) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void Fail(const char *message) {
     pc_host->log(message);
     pc_host->unimplemented("DoS module start");
@@ -151,6 +178,7 @@ void NitroMain(void) {
     if (!Load()) {
         return;
     }
+    ReadOverlayTable();
     dos_redirect_gx_ports(0x01ff8000u, 0x02000000u);
     dos_redirect_gx_ports(Read32(0x28), Read32(0x28) + Read32(0x2c));
     Patch();

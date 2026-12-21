@@ -94,15 +94,17 @@ void dos_bios_unused_huff(void) {
 }
 
 // The cache: the host's DMA and display read memory directly, so only the instruction cache matters, for code
-// written to memory (overlays). DoS invalidates it after loading code, and flushes the data cache before, so both clear
+// written to memory (overlays). DoS invalidates it before loading code, and flushes the data cache after, so both clear
 // the instruction cache over the range
 void dos_ic_invalidate_range(void *start, u32 size) {
-    // Code just loaded: an overlay
-    dos_redirect_gx_ports((u32)(PcAddress)start, (u32)(PcAddress)start + size);
     dos_clear_code_cache((u32)(PcAddress)start, (u32)(PcAddress)start + size);
 }
 
 void dos_dc_flush_range(void *start, u32 size) {
+    // An overlay just loaded (FS_StartOverlay), before any of its code runs
+    if (dos_is_overlay((u32)(PcAddress)start, size)) {
+        dos_redirect_gx_ports((u32)(PcAddress)start, (u32)(PcAddress)start + size);
+    }
     dos_clear_code_cache((u32)(PcAddress)start, (u32)(PcAddress)start + size);
 }
 

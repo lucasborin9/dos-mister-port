@@ -395,8 +395,12 @@ replay, but uneven: some frames come late, and it can feel uneven at 60 too. The
 
 **Sixth MiSTer run** (2026-12-21): 59.9 frames/s over 20,000 frames of play, 152 of them late; the user finds the speed
 all right but for drops in the first boss. In the replay's heavy rooms the drawing is what makes frames late (15-25 ms).
-Reported: an enemy that blinks can't be seen. Not found yet. Two recorded runs, two frames of every 12 to 16, have the
-GPU's and the software picture show the same enemies, so it is either only on the MiSTer, or wrong in both. Found on the way:
+Reported: an enemy that blinks can't be seen: the Wizardry Lab's slimes. The GPU's and the software picture were the
+same, both without them. The slimes draw themselves by the 3D ports, from an overlay, and no overlay's port addresses had
+been moved to the alias: that was done when the game invalidates the instruction cache, which FS_ClearOverlayImage does
+before the overlay is read. It is now done at FS_StartOverlay's flush, for ranges that are exactly an overlay of the ROM's
+table (`dos_is_overlay`). Six drawing functions were affected, one in overlay 0 and five in overlay 1, all plain word
+stores; so far only the slimes are seen to draw. Checked by replaying both recorded runs. Found on the way:
 - Fog is not drawn by the GPU, and some castle rooms use it (DISP3DCNT 0x0399): the walls there come out too bright.
 - Translucent 3D over the 2D background comes out somewhat stronger than in software (trails, the tornado enemy).
 - Texture memory doesn't change between a frame's first line and its end (three runs, every frame), so taking it at the
