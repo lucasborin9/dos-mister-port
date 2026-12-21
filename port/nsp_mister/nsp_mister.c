@@ -1,4 +1,7 @@
 // dos-mister: NitroSDK-PC's host on the MiSTer (M2).
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE // CPU_SET
+#endif
 //
 // The host's software frame (256 x 384, both screens, ABGR8888) goes to the MiSTer presenter
 // (port/mister/mister_present.c: Pinedra GL, HDMI/CRT layouts, the MiSTer's controller as an SDL virtual gamepad),
@@ -8,7 +11,10 @@
 #include "mister_present.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
+#include <sched.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -76,11 +82,12 @@ static double Wall(void) {
 
 static bool sGpuFrames; // the GPU draws the frames (gpu_frame.c)
 static double sSwapped; // seconds spent in Pinedra's swap
+static double sWaited;  // seconds the game's thread waited for the drawing
 
 // Every 5 seconds: the DS frames that passed, those shown, and the process's CPU time on all threads; with the GPU
 // drawing, where the frames' time went, else how much of each screen isn't black
 static void LogSpeed(const uint32_t *frame) {
-    static double last, lastCpu, lastSwapped;
+    static double last, lastCpu, lastSwapped, lastWaited;
     static unsigned int lastFrames, shown;
     static DosGpuTimes was;
     static G2glStats was2d;
@@ -103,10 +110,11 @@ static void LogSpeed(const uint32_t *frame) {
             unsigned long long gaps, dropped;
             dos_mister_audio_stats(&gaps, &dropped);
             fprintf(stderr, "; sound gaps %llu dropped %llu", gaps, dropped);
-            fprintf(stderr, "; of it 2D %.2f 3D %.2f plan %.2f, swap %.2f ms; %.1f tiles %.1f pages %.1f sprites decoded "
+            fprintf(stderr, "; of it 2D %.2f 3D %.2f plan %.2f take %.2f, swap %.2f, game waited %.2f ms; %.1f tiles %.1f pages %.1f sprites decoded "
                             "a frame, software A %llu B %llu\n",
                     (g->draw2d - was.draw2d) * 1000 / n, (g->draw3d - was.draw3d) * 1000 / n,
-                    (g->plan - was.plan) * 1000 / n, (sSwapped - lastSwapped) * 1000 / n,
+                    (g->plan - was.plan) * 1000 / n, (g->take - was.take) * 1000 / n,
+                    (sSwapped - lastSwapped) * 1000 / n, (sWaited - lastWaited) * 1000 / n,
                     (double)(d->tileDecodes - was2d.tileDecodes) / n, (double)(d->pageUploads - was2d.pageUploads) / n,
                     (double)(d->spriteDecodes - was2d.spriteDecodes) / n, g->software[0] - was.software[0],
                     g->software[1] - was.software[1]);
@@ -121,6 +129,7 @@ static void LogSpeed(const uint32_t *frame) {
     was = g_dos_gpu_times;
     was2d = g_g2gl_stats;
     lastSwapped = sSwapped;
+    lastWaited = sWaited;
     last = t;
     lastCpu = cpu;
     lastFrames = frames;
@@ -135,10 +144,133 @@ static void NoGenTextures(int n, unsigned *names) {
         *names++ = ++last;
     }
 }
+// With DOS_GPU_SUM=<file> too, each frame's sum of what the GPU would be given goes there: textures, vertices, draws.
+// The same run drawn another way (DOS_GPU_THREAD=0) has to give the same file
+static uint32_t sSum;
+static FILE *sSumFile;
+static const uint8_t *sVertices;
+static void Sum(const void *data, size_t size) {
+    const uint8_t *p = data;
+    for (size_t i = 0; i < size; i++) {
+        sSum = (sSum ^ p[i]) * 16777619u;
+    }
+}
+static void SumBind(unsigned target, unsigned name) { (void)target, Sum(&name, sizeof name); }
+static void SumImage(unsigned target, int level, int kept, int w, int h, int border, unsigned format, unsigned type,
+                     const void *data) {
+    (void)target, (void)level, (void)kept, (void)border, (void)format, (void)type;
+    if (data != NULL) {
+        Sum(data, (size_t)w * (size_t)h * 4);
+    }
+}
+static void SumSubImage(unsigned target, int level, int x, int y, int w, int h, unsigned format, unsigned type,
+                        const void *data) {
+    (void)target, (void)level, (void)format, (void)type;
+    Sum((int[2]){x, y}, sizeof(int[2]));
+    Sum(data, (size_t)w * (size_t)h * 4);
+}
+static void SumVertices(int size, unsigned type, int stride, const void *data) {
+    (void)size, (void)type, (void)stride;
+    sVertices = data;
+}
+static void SumDraw(unsigned mode, int count, unsigned type, const void *indices) {
+    (void)mode, (void)type;
+    for (int i = 0; i < count; i++) {
+        Sum(sVertices + ((const uint16_t *)indices)[i] * 28, 28); // both renderers' vertices are 28 bytes
+    }
+}
+static void EndSum(void) {
+    static unsigned int frame;
+    if (sSumFile != NULL) {
+        fprintf(sSumFile, "%u %08x\n", ++frame, sSum);
+        sSum = 2166136261u;
+    }
+}
 static void *FakeGl(const char *name) {
+    const char *file = getenv("DOS_GPU_SUM");
+    if (file != NULL && sSumFile == NULL) {
+        sSumFile = fopen(file, "w");
+    }
+    if (sSumFile != NULL) {
+        void *sums = strcmp(name, "glBindTexture") == 0       ? (void *)SumBind
+                     : strcmp(name, "glTexImage2D") == 0      ? (void *)SumImage
+                     : strcmp(name, "glTexSubImage2D") == 0   ? (void *)SumSubImage
+                     : strcmp(name, "glVertexPointer") == 0   ? (void *)SumVertices
+                     : strcmp(name, "glDrawElements") == 0    ? (void *)SumDraw
+                                                              : NULL;
+        if (sums != NULL) {
+            return sums;
+        }
+    }
     return strcmp(name, "glGenTextures") == 0 ? (void *)NoGenTextures : (void *)NoGl;
 }
 static bool FakeGpu(void) { return Fake() && strcmp(getenv("DOS_NSP_FAKE_DISPLAY"), "gpu") == 0; }
+
+// ---- The drawing's own thread ----------------------------------------------------------------------------------
+// The game and the host keep the first core busy; the second has little but Pinedra's driver to run. A frame is taken
+// on the game's thread after its last line, then drawn and swapped here while the game goes on. One at a time: a frame
+// not finished when the next is ready holds the game up, and so does the display when it isn't ready for the swap.
+// DOS_GPU_THREAD=0 draws on the game's thread
+static sem_t sStart, sDone;
+static bool sThread, sDrawing; // sDrawing: the game's thread alone reads and writes it
+
+static void DrawAndSwap(void) {
+    dos_gpu_frame_run();
+    const double t0 = Wall();
+    if (!FakeGpu()) {
+        dos_mister_end();
+    } else {
+        EndSum();
+    }
+    sSwapped += Wall() - t0;
+}
+
+static void Wait(sem_t *s) {
+    while (sem_wait(s) != 0 && errno == EINTR) {
+    }
+}
+
+static void *DrawThread(void *unused) {
+    (void)unused;
+    // Pinedra's driver keeps the thread that opened it on core 0, and this one took that over
+    cpu_set_t second;
+    CPU_ZERO(&second);
+    CPU_SET(1, &second);
+    sched_setaffinity(0, sizeof second, &second);
+    for (;;) {
+        Wait(&sStart);
+        DrawAndSwap();
+        sem_post(&sDone);
+    }
+    return NULL;
+}
+
+static void WaitDrawn(void) {
+    if (sDrawing) {
+        const double t0 = Wall();
+        Wait(&sDone);
+        sDrawing = false;
+        sWaited += Wall() - t0;
+    }
+}
+
+extern void (*pc_vram_texture_guard)(void);
+
+static void OpenThread(void) {
+    const char *want = getenv("DOS_GPU_THREAD");
+    pthread_t thread;
+    if ((want != NULL && strcmp(want, "0") == 0) || sysconf(_SC_NPROCESSORS_ONLN) < 2) {
+        return;
+    }
+    sem_init(&sStart, 0, 0);
+    sem_init(&sDone, 0, 0);
+    if (pthread_create(&thread, NULL, DrawThread, NULL) != 0) {
+        return;
+    }
+    pthread_detach(thread);
+    pc_vram_texture_guard = WaitDrawn;
+    sThread = true;
+}
 
 // The 3D engine's renderer when the GPU draws the frames: on the MiSTer unless DOS_GPU=0. NULL keeps the host's own
 const struct Gpu3dRenderer *dos_nsp_mister_renderer(void) {
@@ -148,7 +280,10 @@ const struct Gpu3dRenderer *dos_nsp_mister_renderer(void) {
     }
     const struct Gpu3dRenderer *renderer = dos_gpu_frame_open(FakeGpu() ? FakeGl : dos_mister_gl_proc);
     sGpuFrames = renderer != NULL;
-    fprintf(stderr, "dos-mister: the frames are drawn %s\n", sGpuFrames ? "by the GPU" : "in software");
+    if (sGpuFrames) {
+        OpenThread();
+    }
+    fprintf(stderr, "dos-mister: the frames are drawn %s\n", !sGpuFrames ? "in software" : sThread ? "by the GPU, on a thread of its own" : "by the GPU");
     return renderer;
 }
 
@@ -163,7 +298,17 @@ void dos_nsp_mister_draw(const uint32_t *software) {
     for (int i = 0; i < count; i++) {
         places[i] = (DosPlace){at[i].screen, {at[i].x, at[i].y, at[i].w, at[i].h}};
     }
-    dos_gpu_frame_draw(places, count, software);
+    WaitDrawn();
+    const bool alone = dos_gpu_frame_take(places, count, software);
+    if (!sThread) {
+        DrawAndSwap();
+        return;
+    }
+    sDrawing = true;
+    sem_post(&sStart);
+    if (!alone) {
+        WaitDrawn();
+    }
 }
 
 // A frame that doesn't come for this long means the game or the GPU's driver hangs
@@ -231,12 +376,7 @@ void dos_nsp_mister_present(const uint32_t *frame) {
         raise(SIGUSR2);
     }
     if (sGpuFrames) {
-        const double t0 = Wall();
-        if (!FakeGpu()) {
-            dos_mister_end();
-        }
-        sSwapped += Wall() - t0;
-        return;
+        return; // swapped by DrawAndSwap
     }
     if (Fake()) {
         // The frame's sum says whether anything is drawn; the first frame takes as long as Pinedra's start does

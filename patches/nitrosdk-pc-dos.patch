@@ -164,10 +164,46 @@ index 5523ea7..51778a2 100644
      pc_lcd_report(stderr);
      _exit(128 + signal);
 diff --git a/host/divider.c b/host/divider.c
-index c787427..edc7864 100644
+index c787427..fc6b15a 100644
 --- a/host/divider.c
 +++ b/host/divider.c
-@@ -22,13 +22,23 @@ static void Divide(void) {
+@@ -15,6 +15,35 @@
+ #define DIVCNT_DIV_BY_ZERO 0x4000
+ #define SQRTCNT_64BIT 1
+ 
++// dos-mister: 64 bits by 64 without the runtime's bit-by-bit division, which the Cortex-A9 would need. A quotient in
++// double is at most one off below 2^50 or so, which the remainder shows; larger ones take the long way
++static void DivideSigned(int64_t numer, int64_t denom, int64_t *quotient, int64_t *remainder) {
++    double estimate = (double)numer / (double)denom;
++
++    if (estimate < 1e15 && estimate > -1e15) {
++        int64_t q = (int64_t)estimate;
++        uint64_t size = denom < 0 ? 0 - (uint64_t)denom : (uint64_t)denom;
++        int64_t r = (int64_t)((uint64_t)numer - (uint64_t)q * (uint64_t)denom);
++        // The remainder has the numerator's sign and is smaller than the denominator
++        int64_t up = (denom < 0) == (numer < 0) ? 1 : -1;
++        uint64_t rest = numer < 0 ? 0 - (uint64_t)r : (uint64_t)r;
++        if ((int64_t)rest < 0) {
++            q -= up;
++            rest += size;
++        } else if (rest >= size) {
++            q += up;
++            rest -= size;
++        }
++        if (rest < size) {
++            *quotient = q;
++            *remainder = numer < 0 ? -(int64_t)rest : (int64_t)rest;
++            return;
++        }
++    }
++    *quotient = numer / denom;
++    *remainder = numer % denom;
++}
++
+ // Division as the DS does it: 32 by 32, 64 by 32 or 64 by 64 bits by DIVCNT's mode. Dividing by zero gives a quotient
+ // of 1 against the numerator's sign and the numerator as the remainder, and sets DIVCNT's flag. The quotient of the
+ // smallest number by -1 overflows to that number, which the 32-bit mode leaves unextended
+@@ -22,13 +51,23 @@ static void Divide(void) {
      int mode = *REG_DIVCNT & DIVCNT_MODE_MASK;
      int64_t numer = *REG_DIV_NUMER;
      int64_t denom = *REG_DIV_DENOM;
@@ -193,7 +229,17 @@ index c787427..edc7864 100644
      if (mode == 0) {
          int32_t n = (int32_t)numer;
          int32_t d = (int32_t)denom;
-@@ -62,8 +72,14 @@ static void Divide(void) {
+@@ -51,8 +90,7 @@ static void Divide(void) {
+             quotient = INT64_MIN;
+             remainder = 0;
+         } else {
+-            quotient = numer / d;
+-            remainder = numer % d;
++            DivideSigned(numer, d, &quotient, &remainder);
+         }
+     }
+     *REG_DIV_RESULT = quotient;
+@@ -62,8 +100,14 @@ static void Divide(void) {
  
  static void SquareRoot(void) {
      uint64_t value = (*REG_SQRTCNT & SQRTCNT_64BIT) ? *REG_SQRT_PARAM : (uint32_t)*REG_SQRT_PARAM;
@@ -208,7 +254,7 @@ index c787427..edc7864 100644
      for (uint64_t bit = 1ULL << 62; bit != 0; bit >>= 2) {
          if (value >= root + bit) {
              value -= root + bit;
-@@ -72,6 +88,7 @@ static void SquareRoot(void) {
+@@ -72,6 +116,7 @@ static void SquareRoot(void) {
              root >>= 1;
          }
      }
@@ -217,10 +263,20 @@ index c787427..edc7864 100644
  }
  
 diff --git a/host/dma.c b/host/dma.c
-index 9b08912..c6f1b08 100644
+index 9b08912..4bce0b9 100644
 --- a/host/dma.c
 +++ b/host/dma.c
-@@ -68,6 +68,11 @@ void pc_dma_set_addresses(unsigned int channel, uintptr_t src, uintptr_t dest) {
+@@ -55,6 +55,9 @@ typedef struct Channel {
+ } Channel;
+ 
+ static Channel sChannels[4];
++// dos-mister: whether a channel may have been enabled at the last look. While none was, a look at the four control
++// registers is enough (port/nsp_mister/gx_ports.c)
++bool pc_dma_any;
+ 
+ void pc_dma_reset(void) {
+     SDL_zeroa(sChannels);
+@@ -68,6 +71,11 @@ void pc_dma_set_addresses(unsigned int channel, uintptr_t src, uintptr_t dest) {
      }
  }
  
@@ -232,7 +288,7 @@ index 9b08912..c6f1b08 100644
  static void *BusPointer(const Channel *channel, uintptr_t address, uint32_t unit) {
      return channel->full ? pc_memmap_bus_pointer(address, unit) : pc_memmap_register_pointer((uint32_t)address, unit);
  }
-@@ -96,6 +101,15 @@ static void Run(int channel, uint32_t cnt) {
+@@ -96,6 +104,15 @@ static void Run(int channel, uint32_t cnt) {
      if (count == 0) {
          count = CNT_COUNT_MASK + 1;
      }
@@ -248,7 +304,7 @@ index 9b08912..c6f1b08 100644
      // What the bus cannot reach reads as 0 and ignores writes
      for (uint32_t i = 0; i < count; i++) {
          void *from = BusPointer(state, src, unit);
-@@ -120,7 +134,7 @@ static void Run(int channel, uint32_t cnt) {
+@@ -120,7 +137,7 @@ static void Run(int channel, uint32_t cnt) {
      }
      state->src = src;
      if (CNT_DEST_CONTROL(cnt) == CONTROL_INCREMENT_RELOAD) {
@@ -257,7 +313,11 @@ index 9b08912..c6f1b08 100644
      }
      state->dest = dest;
      // A transfer that waits for a moment of the display stays enabled if it repeats
-@@ -150,7 +164,7 @@ static bool Enabled(int channel) {
+@@ -147,10 +164,11 @@ static bool Enabled(int channel) {
+     }
+     if (!state->enabled) {
+         state->enabled = true;
++        pc_dma_any = true;
          state->full =
              state->pending && regs[0] == (uint32_t)state->pendingSrc && regs[1] == (uint32_t)state->pendingDest;
          state->src = state->full ? state->pendingSrc : regs[0];
@@ -266,6 +326,20 @@ index 9b08912..c6f1b08 100644
          state->reloadDest = state->dest;
          state->pending = false;
      }
+@@ -185,6 +203,13 @@ void pc_dma_display_fifo_line(void) {
+ }
+ 
+ void pc_dma_run_pending(void) {
++    if (!((DMA_REGS(0)[2] | DMA_REGS(1)[2] | DMA_REGS(2)[2] | DMA_REGS(3)[2]) & CNT_ENABLE)) {
++        for (int channel = 0; channel < 4 && pc_dma_any; channel++) {
++            sChannels[channel].enabled = false;
++        }
++        pc_dma_any = false;
++        return;
++    }
+     for (int channel = 0; channel < 4; channel++) {
+         if (!Enabled(channel)) {
+             continue;
 diff --git a/host/fiber.c b/host/fiber.c
 index 18084a3..805bfbc 100644
 --- a/host/fiber.c
@@ -315,7 +389,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..c8e1625 100644
+index a4eb51e..979c493 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -7,6 +7,9 @@
@@ -328,7 +402,19 @@ index a4eb51e..c8e1625 100644
  
  #define FIFO_FIRST 0x04000400
  #define PORTS_FIRST 0x04000440
-@@ -95,6 +98,31 @@ static void Identity(Matrix *m) {
+@@ -76,7 +79,10 @@ static bool sBoxTestInside;
+ static int sVertexRamCount;
+ 
+ // The polygons gathered since the last swap, and the ones the rendering engine has
+-static Gpu3dPolygonList sLists[2];
++// dos-mister: and one more that rests between the two, as the MiSTer's GPU is still given the last one while the next
++// is gathered (port/nsp_mister/gpu_frame.c)
++static Gpu3dPolygonList sLists[3];
++static Gpu3dPolygonList *sSpare = &sLists[2];
+ static Gpu3dPolygonList *sGathering = &sLists[0];
+ Gpu3dPolygonList *pc_gpu3d_rendered = &sLists[1];
+ static bool sSwapPending;
+@@ -95,6 +101,31 @@ static void Identity(Matrix *m) {
  static Matrix Multiply(const Matrix *a, const Matrix *b) {
      Matrix out;
      for (int i = 0; i < 4; i++) {
@@ -360,7 +446,14 @@ index a4eb51e..c8e1625 100644
          for (int j = 0; j < 4; j++) {
              int64_t sum = 0;
              for (int k = 0; k < 4; k++) {
-@@ -169,11 +197,25 @@ static void ResetEngine(void) {
+@@ -163,17 +194,31 @@ static void ResetEngine(void) {
+     sViewY2 = 191;
+     sBoxTestInside = false;
+     sVertexRamCount = 0;
+-    sLists[0].count = sLists[1].count = 0;
++    sLists[0].count = sLists[1].count = sLists[2].count = 0;
+     sLists[0].wideCaptures = sLists[1].wideCaptures = 0;
+     sSwapPending = false;
      sSwapParam = 0;
  }
  
@@ -387,7 +480,7 @@ index a4eb51e..c8e1625 100644
      if (sRenderer == NULL) {
          pc_video_gpu_failed();
          sRenderer = pc_gpu3d_software_init();
-@@ -342,6 +384,11 @@ static void Normal(uint32_t value) {
+@@ -342,6 +387,11 @@ static void Normal(uint32_t value) {
      Light(value);
  }
  
@@ -399,7 +492,7 @@ index a4eb51e..c8e1625 100644
  // Clipping against one plane: inside where the coordinate's sign times it is at most w
  // With wide, the left and right planes are GPU3D_WIDE_WIDTH / 256 times as far out, so that a wide frame shows more of
  // the same view at its sides
-@@ -351,7 +398,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
+@@ -351,7 +401,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
      int written = 0;
      for (int i = 0; i < count; i++) {
          ClipVertex *a = &in[i];
@@ -408,7 +501,7 @@ index a4eb51e..c8e1625 100644
          int64_t ca = axis == 0 ? a->x : axis == 1 ? a->y : a->z;
          int64_t cb = axis == 0 ? b->x : axis == 1 ? b->y : b->z;
          int64_t da = a->w * wScale - sign * ca * cScale;
-@@ -396,19 +443,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -396,19 +446,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      int viewX2 = state->viewport[2], viewY2 = state->viewport[3];
  
      // A polygon that crosses the far plane is dropped unless its attributes keep it
@@ -438,7 +531,7 @@ index a4eb51e..c8e1625 100644
          n = ClipPlane(buffers[current], n, buffers[current ^ 1], planes[p][0], planes[p][1], wide);
          current ^= 1;
      }
-@@ -422,13 +475,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -422,13 +478,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float width = (float)(viewX2 - viewX1 + 1);
      float height = (float)(viewY2 - viewY1 + 1);
      for (int i = 0; i < n; i++) {
@@ -457,7 +550,7 @@ index a4eb51e..c8e1625 100644
          v->w = w / ONE;
          v->r = c->r;
          v->g = c->g;
-@@ -440,7 +493,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -440,7 +496,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float area = 0;
      for (int i = 0; i < n; i++) {
          Gpu3dVertex *a = &polygon->vertices[i];
@@ -466,7 +559,7 @@ index a4eb51e..c8e1625 100644
          area += a->x * b->y - b->x * a->y;
      }
      bool front = area < 0;
-@@ -480,10 +533,25 @@ static void Vertex(void) {
+@@ -480,10 +536,25 @@ static void Vertex(void) {
          sOutS = (int32_t)((x * m[0][0] + y * m[1][0] + z * m[2][0]) >> 24) + sTexS;
          sOutT = (int32_t)((x * m[0][1] + y * m[1][1] + z * m[2][1]) >> 24) + sTexT;
      }
@@ -492,7 +585,7 @@ index a4eb51e..c8e1625 100644
      v.r = sR;
      v.g = sG;
      v.b = sB;
-@@ -870,6 +938,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +941,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -510,6 +603,27 @@ index a4eb51e..c8e1625 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
+@@ -947,6 +1029,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+         sSlotPending = false;
+         return sSlotAddr;
+     }
++    // dos-mister: DoS's ARM code gives the SDK's copies the 3D ports by their alias (port/nsp_mister/gx_ports.h)
++    if ((uintptr_t)storage >= 0x0b000000u && (uintptr_t)storage < 0x0b001000u) {
++        return (uintptr_t)storage - 0x07000000u;
++    }
+     return (uintptr_t)storage;
+ }
+ 
+@@ -979,7 +1065,8 @@ void pc_gpu3d_vblank(void) {
+     sGathering->manualSort = (sSwapParam & 1) != 0;
+     sGathering->wBuffer = (sSwapParam & 2) != 0;
+     Gpu3dPolygonList *done = sGathering;
+-    sGathering = pc_gpu3d_rendered;
++    sGathering = sSpare;
++    sSpare = pc_gpu3d_rendered;
+     pc_gpu3d_rendered = done;
+     sGathering->count = 0;
+     sGathering->wide = pc_layout_wide();
 diff --git a/host/gpu3d_internal.h b/host/gpu3d_internal.h
 index 9c86e5c..c0f6804 100644
 --- a/host/gpu3d_internal.h
@@ -975,10 +1089,10 @@ index 127c985..02d2ceb 100644
  
  uint16_t pc_input_keyinput(void) {
 diff --git a/host/lcd.c b/host/lcd.c
-index 320187e..6afeb20 100644
+index 320187e..443108d 100644
 --- a/host/lcd.c
 +++ b/host/lcd.c
-@@ -147,35 +147,56 @@ bool pc_lcd_fixed_time(void) {
+@@ -147,39 +147,65 @@ bool pc_lcd_fixed_time(void) {
  
  // The conversions go through whole seconds, which keeps their products in 64 bits however long the program runs. The
  // clock is read many times between its steps, and its steps are small, so the last conversion is kept with what its
@@ -1017,9 +1131,7 @@ index 320187e..6afeb20 100644
 +            c->cycles++;
 +        }
 +        c->remainder = sum;
-     } else {
--        lastCycles = ns / NS_PER_SECOND * BUS_HZ + ns % NS_PER_SECOND * BUS_HZ / NS_PER_SECOND;
--        lastRemainder = (uint32_t)(ns % NS_PER_SECOND * BUS_HZ % NS_PER_SECOND);
++    } else {
 +        c->cycles = ns / NS_PER_SECOND * BUS_HZ + ns % NS_PER_SECOND * BUS_HZ / NS_PER_SECOND;
 +        c->remainder = (uint32_t)(ns % NS_PER_SECOND * BUS_HZ % NS_PER_SECOND);
 +    }
@@ -1029,7 +1141,9 @@ index 320187e..6afeb20 100644
 +        c->line = c->cycles / CYCLES_PER_LINE;
 +        c->lineCycle = c->line * CYCLES_PER_LINE;
 +        c->lineInFrame = (uint32_t)(c->line % LINES_PER_FRAME);
-+    } else {
+     } else {
+-        lastCycles = ns / NS_PER_SECOND * BUS_HZ + ns % NS_PER_SECOND * BUS_HZ / NS_PER_SECOND;
+-        lastRemainder = (uint32_t)(ns % NS_PER_SECOND * BUS_HZ % NS_PER_SECOND);
 +        while (into >= CYCLES_PER_LINE) {
 +            into -= CYCLES_PER_LINE;
 +            c->lineCycle += CYCLES_PER_LINE;
@@ -1059,23 +1173,59 @@ index 320187e..6afeb20 100644
  }
  
  static uint64_t CycleStartNs(uint64_t cycle) {
-@@ -187,9 +208,14 @@ uint64_t pc_lcd_cycle(void) {
+-    return cycle / BUS_HZ * NS_PER_SECOND + (cycle % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
++    static uint64_t lastCycle, lastNs; // a timer's next overflow stays the same for many waits
++    if (cycle == lastCycle) {
++        return lastNs;
++    }
++    lastCycle = cycle;
++    return lastNs = cycle / BUS_HZ * NS_PER_SECOND + (cycle % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
+ }
+ 
+ uint64_t pc_lcd_cycle(void) {
+@@ -187,9 +213,39 @@ uint64_t pc_lcd_cycle(void) {
  }
  
  static uint64_t LineStartNs(uint64_t line) {
-+    static uint64_t lines[4], starts[4]; // the last ones asked for
-     uint64_t cycles = line * CYCLES_PER_LINE;
- 
--    return cycles / BUS_HZ * NS_PER_SECOND + (cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
-+    if (lines[line & 3] == line) {
-+        return starts[line & 3];
++    // The next line's start follows from the last one's: the quotient and what is left over grow by a line's own
++    static struct { uint64_t line, ns; uint32_t left; } last;
++    const uint32_t lineNs = (uint32_t)(CYCLES_PER_LINE * NS_PER_SECOND / BUS_HZ);
++    const uint32_t lineLeft = (uint32_t)(CYCLES_PER_LINE * NS_PER_SECOND % BUS_HZ);
++    static uint64_t vblank, vblankNs;
++    if (line == vblank) {
++        return vblankNs;
 +    }
-+    lines[line & 3] = line;
-+    return starts[line & 3] = cycles / BUS_HZ * NS_PER_SECOND + (cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
++    if (line == last.line) {
++        return last.ns;
++    }
++    if (line == last.line + 1 && last.line != 0) {
++        last.line = line;
++        last.ns += lineNs;
++        last.left += lineLeft;
++        if (last.left >= BUS_HZ) {
++            last.left -= (uint32_t)BUS_HZ;
++            last.ns++;
++        }
++        return last.ns;
++    }
+     uint64_t cycles = line * CYCLES_PER_LINE;
+-
+-    return cycles / BUS_HZ * NS_PER_SECOND + (cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
++    uint64_t within = cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1;
++    uint64_t ns = cycles / BUS_HZ * NS_PER_SECOND + within / BUS_HZ;
++    if (line % LINES_PER_FRAME == VISIBLE_LINES) {
++        vblank = line;
++        vblankNs = ns;
++    } else {
++        last.line = line;
++        last.ns = ns;
++        last.left = (uint32_t)(within % BUS_HZ);
++    }
++    return ns;
  }
  
  // For debugging: with NITROSDK_PC_SCREENSHOTS naming a directory, the screens are saved there once a second, or every
-@@ -324,6 +350,13 @@ void pc_lcd_init(void) {
+@@ -324,6 +380,13 @@ void pc_lcd_init(void) {
      OpenPaceLog();
  }
  
@@ -1089,7 +1239,7 @@ index 320187e..6afeb20 100644
  // The start of vblank: the frame is shown, and the host's work for it done. Returns the interrupts it requests
  static uint32_t StartVblank(void) {
      *VBLANK_COUNT += 1;
-@@ -369,6 +402,9 @@ static uint32_t StartLine(uint64_t absolute) {
+@@ -369,6 +432,9 @@ static uint32_t StartLine(uint64_t absolute) {
          // The 3D frame the last vblank began is shown from this frame on
          pc_gpu3d_finish();
          pc_gpu2d_frame_start();
@@ -1099,7 +1249,7 @@ index 320187e..6afeb20 100644
      }
      if (line >= DISPLAY_DMA_FIRST_LINE && line <= DISPLAY_DMA_LAST_LINE) {
          pc_dma_start(PC_DMA_DISPLAY_START);
-@@ -378,10 +414,16 @@ static uint32_t StartLine(uint64_t absolute) {
+@@ -378,10 +444,16 @@ static uint32_t StartLine(uint64_t absolute) {
      if (line < VISIBLE_LINES) {
          pc_gpu2d_display_fifo_line_start();
          pc_dma_display_fifo_line();
@@ -1116,7 +1266,7 @@ index 320187e..6afeb20 100644
      }
      if (line == VISIBLE_LINES) {
          pc_dma_stop(PC_DMA_MAIN_MEMORY_DISPLAY);
-@@ -432,13 +474,13 @@ void pc_lcd_update(void) {
+@@ -432,13 +504,13 @@ void pc_lcd_update(void) {
      pc_dma_run_pending();
      *REG_IF |= pc_timer_update(pc_lcd_cycle());
      StartLines();
@@ -1134,7 +1284,7 @@ index 320187e..6afeb20 100644
          line = (uint32_t)SDL_min((uint64_t)LINES_PER_FRAME - 1, VISIBLE_LINES + sinceWork);
      }
      *REG_VCOUNT = (uint16_t)line;
-@@ -467,6 +509,14 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
+@@ -467,6 +539,20 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
  
  // Sleeps until real time has caught up with the fixed clock, once it is ahead by more than PACE_LEAD_NS
  static void Pace(void) {
@@ -1146,6 +1296,12 @@ index 320187e..6afeb20 100644
 +    if (unpaced) {
 +        return;
 +    }
++    // The clock is only asked for (a system call on the MiSTer) once enough time has passed for it to matter
++    static uint64_t paced;
++    if (sFixedNs >= paced && sFixedNs - paced < PACE_LEAD_NS / 4) {
++        return;
++    }
++    paced = sFixedNs;
      uint64_t real = RealNs() - sStart;
      if (sFixedNs > real + PACE_LEAD_NS) {
          Delay(sFixedNs - real);
@@ -1314,7 +1470,7 @@ index 4a0ae21..fa6f273 100644
      SDL_free(sFnt);
      sFat = sFnt = NULL;
 diff --git a/host/sound.c b/host/sound.c
-index cbf81bb..9598724 100644
+index cbf81bb..c3ff314 100644
 --- a/host/sound.c
 +++ b/host/sound.c
 @@ -116,6 +116,13 @@ void pc_sound_set_focused(bool focused) {
@@ -1344,26 +1500,132 @@ index cbf81bb..9598724 100644
      if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
          SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "SDL_InitSubSystem: %s", SDL_GetError());
          return false;
-@@ -344,8 +357,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
-         // played at a low rate from turning grainy. Square waves and noise keep their edges
-         int32_t sample = channel->sample;
-         if (CNT_FORMAT(cnt) != FORMAT_PSG) {
+@@ -263,15 +276,13 @@ static void Start(int ch) {
+ }
+ 
+ // Moves the channel on by a sample, looping or stopping at the end of its data. FALSE once it has stopped
+-static bool Step(int ch, Channel *channel, uint32_t cnt) {
++static bool Step(int ch, Channel *channel, uint32_t cnt, uint32_t length, uint32_t loopStart) {
+     channel->previous = channel->sample;
+     channel->position++;
+     if (CNT_FORMAT(cnt) == FORMAT_PSG) {
+         Fetch(ch, channel, cnt);
+         return true;
+     }
+-    uint32_t length, loopStart;
+-    Lengths(ch, cnt, &length, &loopStart);
+     if (CNT_FORMAT(cnt) == FORMAT_ADPCM && channel->position == loopStart) {
+         channel->loopValue = channel->adpcmValue;
+         channel->loopIndex = channel->adpcmIndex;
+@@ -290,6 +301,22 @@ static bool Step(int ch, Channel *channel, uint32_t cnt) {
+     return true;
+ }
+ 
++// The channel's sample at its phase. Sampled sounds go in a straight line from sample to sample, where the DS holds each,
++// which keeps a sound played at a low rate from turning grainy. Square waves and noise keep their edges
++static inline int32_t SampleNow(const Channel *channel, uint32_t cnt, uint32_t period) {
++    if (CNT_FORMAT(cnt) == FORMAT_PSG) {
++        return channel->sample;
++    }
++    int32_t step = channel->sample - channel->previous;
++    if (channel->phase < period) {
++        // The same quotient, cut towards 0, without a 64-bit division: the product (at most 48 bits) and both operands
++        // (a period is at most 2^31) are exact in a double, whose steps near a quotient of 17 bits are finer than the
++        // 1 / period by which it can fall short of a whole number
++        return channel->previous + (int32_t)((double)step * (double)(uint32_t)channel->phase / (double)period);
++    }
++    return channel->previous + (int32_t)((int64_t)step * (int64_t)channel->phase / (int64_t)period);
++}
++
+ // Writes a sample of the unit's source to its buffer, going back to the start at the end or stopping if it captures
+ // once
+ static void CaptureSample(int unit, int32_t input) {
+@@ -333,20 +360,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+         }
+         Channel *channel = &sChannels[ch];
+         uint64_t period = (uint64_t)(0x10000 - Reg16(ChannelReg(ch, 8))) * OUTPUT_RATE;
++        uint32_t length, loopStart;
++        Lengths(ch, cnt, &length, &loopStart);
+         channel->phase += CHANNEL_CLOCK;
+         while (channel->phase >= period) {
+             channel->phase -= period;
+-            if (!Step(ch, channel, cnt)) {
++            if (!Step(ch, channel, cnt, length, loopStart)) {
+                 break;
+             }
+         }
+-        // Sampled sounds go in a straight line from sample to sample, where the DS holds each, which keeps a sound
+-        // played at a low rate from turning grainy. Square waves and noise keep their edges
+-        int32_t sample = channel->sample;
+-        if (CNT_FORMAT(cnt) != FORMAT_PSG) {
 -            sample = channel->previous + (int32_t)((int64_t)(sample - channel->previous) * (int64_t)channel->phase /
 -                                                   (int64_t)period);
-+            if (channel->phase < period) {
-+                // The same quotient, cut towards 0, without a 64-bit division: the product (at most 48 bits) and both
-+                // operands (a period is at most 2^31) are exact in a double, whose steps near a quotient of 17 bits
-+                // are finer than the 1 / period by which it can fall short of a whole number
-+                sample = channel->previous + (int32_t)((double)(sample - channel->previous) *
-+                                                       (double)(uint32_t)channel->phase / (double)(uint32_t)period);
-+            } else {
-+                sample = channel->previous + (int32_t)((int64_t)(sample - channel->previous) *
-+                                                       (int64_t)channel->phase / (int64_t)period);
-+            }
-         }
+-        }
++        int32_t sample = SampleNow(channel, cnt, (uint32_t)period);
          int32_t value = (sample * (int32_t)CNT_VOLUME(cnt) >> 7) >> kShifts[CNT_SHIFT(cnt)];
          int32_t valueLeft = value * (128 - (int32_t)CNT_PAN(cnt)) >> 7;
-@@ -401,6 +422,9 @@ static void AdjustRate(int queued) {
+         int32_t valueRight = value * (int32_t)CNT_PAN(cnt) >> 7;
+@@ -390,6 +413,59 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+     stream[1] = (int16_t)SDL_clamp((right * master >> 7) / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
+ }
+ 
++// dos-mister: the same for count frames at a time, a channel after the other with its registers looked up once: nothing
++// the mixing itself does changes them, but for a channel that ends. False, with nothing done, where the frames depend
++// on one another: while sound is captured, or channels 1 and 3 are selected for the output
++static bool MixBlock(int16_t *out, int16_t *stream, int count) {
++    static const int kShifts[4] = {0, 1, 2, 4};
++    int32_t left[CHUNK_FRAMES], right[CHUNK_FRAMES];
++    uint32_t soundcnt = Reg16(REG_SOUNDCNT);
++
++    if (((sRegs[REG_SNDCAPCNT(0)] | sRegs[REG_SNDCAPCNT(1)]) & CAPCNT_BUSY) || SOUNDCNT_LEFT(soundcnt) != 0 ||
++        SOUNDCNT_RIGHT(soundcnt) != 0) {
++        return false;
++    }
++    SDL_memset(left, 0, sizeof(left[0]) * (size_t)count);
++    SDL_memset(right, 0, sizeof(right[0]) * (size_t)count);
++    for (int ch = 0; ch < CHANNEL_COUNT; ch++) {
++        const uint32_t cnt = Reg32(ChannelReg(ch, 0));
++        if (!(cnt & CNT_BUSY)) {
++            continue;
++        }
++        Channel *channel = &sChannels[ch];
++        const uint32_t period = (0x10000u - Reg16(ChannelReg(ch, 8))) * OUTPUT_RATE;
++        const int32_t volume = (int32_t)CNT_VOLUME(cnt), pan = (int32_t)CNT_PAN(cnt);
++        const int shift = kShifts[CNT_SHIFT(cnt)];
++        const bool mixed = !(ch == 1 && (soundcnt & SOUNDCNT_CH1_UNMIXED)) && !(ch == 3 && (soundcnt & SOUNDCNT_CH3_UNMIXED));
++        uint32_t length, loopStart;
++        Lengths(ch, cnt, &length, &loopStart);
++        bool playing = true;
++        for (int i = 0; i < count && playing; i++) {
++            channel->phase += CHANNEL_CLOCK;
++            while (channel->phase >= period) {
++                channel->phase -= period;
++                if (!(playing = Step(ch, channel, cnt, length, loopStart))) {
++                    break;
++                }
++            }
++            if (mixed) {
++                int32_t value = (SampleNow(channel, cnt, period) * volume >> 7) >> shift;
++                left[i] += value * (128 - pan) >> 7;
++                right[i] += value * pan >> 7;
++            }
++        }
++    }
++    int32_t master = (soundcnt & 0x8000) ? (int32_t)(soundcnt & 0x7f) : 0;
++    for (int i = 0; i < count; i++) {
++        int32_t l = left[i] * master >> 7, r = right[i] * master >> 7;
++        out[i * 2] = (int16_t)SDL_clamp(l, -0x8000, 0x7fff);
++        out[i * 2 + 1] = (int16_t)SDL_clamp(r, -0x8000, 0x7fff);
++        stream[i * 2] = (int16_t)SDL_clamp(l / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
++        stream[i * 2 + 1] = (int16_t)SDL_clamp(r / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
++    }
++    return true;
++}
++
+ // Plays the output slightly faster or slower to keep the device's queue near its target as the DS's clock and the
+ // device's drift apart, around the speed the clock runs at to follow the display (pc_lcd_display_scale). The change
+ // stays too small to hear as pitch, so output the game falls behind on is a gap
+@@ -401,13 +477,16 @@ static void AdjustRate(int queued) {
  }
  
  void pc_sound_advance(uint64_t ns) {
@@ -1373,7 +1635,15 @@ index cbf81bb..9598724 100644
      uint64_t frames = ns * OUTPUT_RATE / 1000000000ULL;
      int16_t chunk[CHUNK_FRAMES * 2];
      int16_t streamed[CHUNK_FRAMES * 2];
-@@ -419,6 +443,11 @@ void pc_sound_advance(uint64_t ns) {
+ 
+     while (sMixedFrames < frames) {
+         int count = (int)SDL_min(frames - sMixedFrames, (uint64_t)CHUNK_FRAMES);
+-        for (int i = 0; i < count; i++) {
++        for (int i = MixBlock(chunk, streamed, count) ? count : 0; i < count; i++) {
+             MixFrame(&chunk[i * 2], &streamed[i * 2]);
+         }
+         pc_stream_audio(streamed, count, sMixedFrames);
+@@ -419,6 +498,11 @@ void pc_sound_advance(uint64_t ns) {
                  SDL_FlushIO(sDump);
              }
          }
@@ -1430,6 +1700,104 @@ index 0ffe018..55292d4 100644
      if (sDevice == NULL) {
          return -1;
      }
+diff --git a/host/vram.c b/host/vram.c
+index 8866b3a..1556121 100644
+--- a/host/vram.c
++++ b/host/vram.c
+@@ -48,6 +48,8 @@ static uint8_t *sLinear;
+ // VRAMCNT's bytes as Remap last mapped them, in the order they are in the registers, with WRAMCNT's left at 0
+ static uint8_t sMappedRegs[10];
+ static volatile bool sPending;
++// dos-mister: whether VRAM is closed to the game (pc_vram_register_access) until the next Remap
++static bool sClosed;
+ 
+ static uint8_t Cnt(PcVramBank bank) {
+     return REG_VRAMCNT[sBanks[bank].cntIndex];
+@@ -97,7 +99,62 @@ static uint32_t CpuAddress(PcVramBank bank, uint8_t cnt) {
+     }
+ }
+ 
++// dos-mister: the banks whose control bytes changed alone, as DoS moves one of them away and back every frame, and each
++// mapping made anew costs the MiSTer's CPU tens of microseconds. False when the whole has to be mapped: VRAM closed, or
++// banks lying over one another
++static bool RemapChanged(void) {
++    static bool mapped;
++    uint32_t was[PC_VRAM_BANK_COUNT], now[PC_VRAM_BANK_COUNT];
++
++    if (!mapped || sClosed) {
++        mapped = true;
++        return false;
++    }
++    for (int bank = 0; bank < PC_VRAM_BANK_COUNT; bank++) {
++        was[bank] = CpuAddress(bank, sMappedRegs[sBanks[bank].cntIndex]);
++        now[bank] = CpuAddress(bank, Cnt(bank));
++        for (int other = 0; other < bank; other++) {
++            if ((was[bank] != 0 && was[other] != 0 && was[bank] < was[other] + sBanks[other].size &&
++                 was[other] < was[bank] + sBanks[bank].size) ||
++                (now[bank] != 0 && now[other] != 0 && now[bank] < now[other] + sBanks[other].size &&
++                 now[other] < now[bank] + sBanks[bank].size)) {
++                return false;
++            }
++        }
++    }
++    for (int bank = 0; bank < PC_VRAM_BANK_COUNT; bank++) {
++        if (was[bank] != now[bank] && was[bank] != 0 &&
++            mmap((void *)(uintptr_t)was[bank], sBanks[bank].size, PROT_READ | PROT_WRITE,
++                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) {
++            return false;
++        }
++    }
++    for (int bank = 0; bank < PC_VRAM_BANK_COUNT; bank++) {
++        if (was[bank] != now[bank] && now[bank] != 0 &&
++            mmap((void *)(uintptr_t)now[bank], sBanks[bank].size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, sFile,
++                 sBanks[bank].offset) == MAP_FAILED) {
++            return false;
++        }
++        sMappedRegs[sBanks[bank].cntIndex] = Cnt(bank);
++    }
++    return true;
++}
++
++void (*pc_vram_texture_guard)(void);
++
+ static bool Remap(void) {
++    // dos-mister: a texture bank taken away, for the game to write to, while the GPU's thread may still read it
++    for (int bank = PC_VRAM_A; bank <= PC_VRAM_D && pc_vram_texture_guard != NULL; bank++) {
++        const uint8_t was = sMappedRegs[sBanks[bank].cntIndex];
++        if ((was & 0x87) == 0x83 && was != Cnt(bank)) {
++            pc_vram_texture_guard();
++            break;
++        }
++    }
++    if (RemapChanged()) {
++        return true;
++    }
++    sClosed = false;
+     // Where no bank is, the CPU sees memory of its own, which reads 0 until written
+     if (mmap((void *)VRAM_ADDRESS, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1,
+              0) == MAP_FAILED) {
+@@ -138,6 +195,7 @@ bool pc_vram_reset(void) {
+ void pc_vram_register_access(uintptr_t addr) {
+     if (addr >= VRAMCNT_FIRST && addr <= VRAMCNT_LAST) {
+         sPending = true;
++        sClosed = true;
+         mprotect((void *)VRAM_ADDRESS, VRAM_SIZE, PROT_NONE);
+     }
+ }
+diff --git a/host/vram.h b/host/vram.h
+index 9ee9ff8..88d18a4 100644
+--- a/host/vram.h
++++ b/host/vram.h
+@@ -40,6 +40,9 @@ void pc_vram_sync(void);
+ bool pc_vram_handle_fault(uintptr_t address);
+ 
+ // A bank's own memory, which display capture writes too, and its control byte
++// Called before a bank that held 3D textures is mapped elsewhere, when set
++extern void (*pc_vram_texture_guard)(void);
++
+ uint8_t *pc_vram_bank(PcVramBank bank);
+ uint8_t pc_vram_bank_cnt(PcVramBank bank);
+ 
 diff --git a/sdk/nitro/arm7/snd.c b/sdk/nitro/arm7/snd.c
 index b6a3fd8..e4cd773 100644
 --- a/sdk/nitro/arm7/snd.c

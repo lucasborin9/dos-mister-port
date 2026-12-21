@@ -49,11 +49,17 @@
 #define REG16(a) (*(volatile const uint16_t *)(uintptr_t)(a))
 #define REG8(a) (*(volatile const uint8_t *)(uintptr_t)(a))
 #define REG32(a) (*(volatile const uint32_t *)(uintptr_t)(a))
-#define REG_DISP3DCNT REG16(0x04000060)
-#define REG_ALPHA_TEST_REF REG8(0x04000340)
-#define REG_CLEAR_COLOR REG32(0x04000350)
-#define REG_CLEAR_DEPTH REG16(0x04000354)
-#define REG_TOON_TABLE ((volatile const uint16_t *)(uintptr_t)0x04000380)
+// The 3D engine's registers as they are when a list is drawn, or were when dos_gl3d_hold took them
+static struct {
+    uint16_t cnt, clearDepth, toon[32];
+    uint8_t alphaRef;
+    uint32_t clearColor;
+} sRegs;
+#define REG_DISP3DCNT sRegs.cnt
+#define REG_ALPHA_TEST_REF sRegs.alphaRef
+#define REG_CLEAR_COLOR sRegs.clearColor
+#define REG_CLEAR_DEPTH sRegs.clearDepth
+#define REG_TOON_TABLE sRegs.toon
 
 #define DISP3DCNT_TEXTURES 0x0001
 #define DISP3DCNT_ALPHA_TEST 0x0004
@@ -276,6 +282,32 @@ static void FindSlots(void) {
             sPal[(ofs & 1) + (ofs >> 1) * 4] = pc_vram_bank(bank);
         }
     }
+}
+
+static void ReadRegs(void) {
+    sRegs.cnt = REG16(0x04000060);
+    sRegs.alphaRef = REG8(0x04000340);
+    sRegs.clearColor = REG32(0x04000350);
+    sRegs.clearDepth = REG16(0x04000354);
+    for (int i = 0; i < 32; i++) {
+        sRegs.toon[i] = REG16(0x04000380 + i * 2);
+    }
+}
+
+// Everything but the textures that a list drawn later, on another thread, depends on: the registers, the slots, and
+// the palettes, which the game rewrites every frame. The textures stay in place (pc_vram_texture_guard)
+static bool sHeld;
+void dos_gl3d_hold(void) {
+    static uint8_t palettes[6][PALETTE_SLOT_SIZE];
+    ReadRegs();
+    FindSlots();
+    for (int i = 0; i < 6; i++) {
+        if (sPal[i] != NULL) {
+            memcpy(palettes[i], sPal[i], PALETTE_SLOT_SIZE);
+            sPal[i] = palettes[i];
+        }
+    }
+    sHeld = true;
 }
 
 static inline uint8_t TexByte(uint32_t a) {
@@ -747,7 +779,10 @@ static void DrawList(const Gpu3dPolygonList *list) {
     int translucent = 0;
 
     sFrame++;
-    FindSlots();
+    if (!sHeld) {
+        ReadRegs();
+        FindSlots();
+    }
     Begin();
     sVertexCount = sIndexCount = sBatchStart = 0;
     for (int i = 0; i < list->count; i++) {

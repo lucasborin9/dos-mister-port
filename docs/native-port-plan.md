@@ -345,6 +345,27 @@ Checked over 9,300 frames, old build against new: the sound (106 s) and the reco
 included, are the same to the byte. CPU time from the first street on: 57.7 s before, 47.6 s after, under qemu, which
 says little about the Cortex-A9's own times. To be measured on the MiSTer.
 
+**Third MiSTer run** (2026-12-21): sound, saving, the interface and the 2x picture are right. Speed, from `measure`:
+56 frames/s in the first street (20 ms CPU a frame), 49–51 in the first fight (22–23 ms); in play 40–50 (25–29 ms). One
+core was full and the other about 85% idle. The profile: mixer 14%, 3D commands and geometry ~30%, GPU calls and textures
+~18%, system calls ~10%.
+- It crashed at frame 18,710, in a function of the SDK layer (`MIi_CpuSend32`) that the game gave the 3D FIFO's address
+  by its alias. The host now takes the alias back for the layer's register functions, and carries out what other module
+  code does at it. Checked by making the same call on purpose: the old build stops there with the same report, the new
+  one goes on. The run's recorded inputs, played again on the PC, take another course and don't reach that call.
+
+**Speed, second round** (2026-12-21):
+- The GPU's calls run on a thread of their own on the second core (`nsp_mister.c`). After a frame's last line, the game's
+  thread copies what the drawing needs (`dos_gpu_frame_take`: registers, 2D memory, OAM, palettes) and goes on; the
+  polygon lists rotate through three. Textures stay in place, and the host waits for the drawing before it maps one of
+  their banks elsewhere. `DOS_GPU_THREAD=0` turns it off. `DOS_GPU_SUM=<file>` (with the fake display) writes a sum of
+  each frame's textures, vertices and draws: the same over 9,300 frames with and without the thread.
+- VRAM: DoS moves one bank away and back every frame, and the host mapped all of VRAM anew each time (11 mappings a
+  frame). Now only the bank that moved.
+- The mixer works a channel at a time over a block. The clock is read less often while pacing. The DS's 64-bit divisions
+  go through a double (60 million random divisions checked).
+- Checked over 4,000 frames against the build before: same sound to the byte, same memory, polygons and pictures.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking

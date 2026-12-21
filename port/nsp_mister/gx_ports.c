@@ -58,14 +58,27 @@ static uint32_t Load(uint32_t address, int size) {
 }
 
 static void Store(uint32_t address, uint32_t value, int size) {
-    bool vram = false;
     if (address - ALIAS_FIRST < ALIAS_END - ALIAS_FIRST) {
         uint32_t reg = address - DOS_GX_ALIAS;
         if (size == 4 && reg >= 0x04000400u && reg < 0x040005ccu) {
             pc_gpu3d_port_write(reg, value);
             return;
         }
-        vram = reg >= 0x04000240u && reg < 0x0400024au;
+        const bool vram = reg >= 0x04000240u && reg < 0x0400024au;
+        if (vram) {
+            // Stored and taken in at once, so VRAM needs no closing until the new banks are in place, as the storage
+            // pc_reg_storage gives for these registers does. Another register's access brings the display to now
+            pc_reg_storage(0x04000208u);
+            if (size == 4) {
+                *(volatile uint32_t *)(uintptr_t)reg = value;
+            } else if (size == 2) {
+                *(volatile uint16_t *)(uintptr_t)reg = (uint16_t)value;
+            } else {
+                *(volatile uint8_t *)(uintptr_t)reg = (uint8_t)value;
+            }
+            pc_vram_sync();
+            return;
+        }
         // The banks' registers and the divider's are plain storage, by byte
         address = (uint32_t)(uintptr_t)pc_reg_storage(reg);
     }
@@ -77,10 +90,6 @@ static void Store(uint32_t address, uint32_t value, int size) {
         *(volatile uint8_t *)address = (uint8_t)value;
     }
     pc_gpu3d_flush();
-    if (vram) {
-        // The game's code goes on to use the banks with no register access the host would see
-        pc_vram_sync();
-    }
 }
 
 // Whether Run can carry the instruction out: LDR/STR(B), LDRH/STRH/LDRSB/LDRSH, LDM/STM, without PC or a changed SP
@@ -161,7 +170,18 @@ static void Run(uint32_t i, uint32_t *r) {
 
 // frame: r0 to r12, LR, and where to go on
 __attribute__((used)) void dos_gx_port_access(const Site *site, uint32_t *frame) {
+    const uint32_t i = site->instruction;
     frame[14] = site->pc + 4;
+    // The usual store of a word to a command port, STR with an immediate offset
+    if ((i & 0x0f700000u) == 0x05000000u) {
+        const uint32_t base = (i >> 16) & 15, data = (i >> 12) & 15, offset = i & 0xfffu;
+        const uint32_t from = frame[base == 14 ? 13 : base], reg = ((i & 0x00800000u) ? from + offset : from - offset) - DOS_GX_ALIAS;
+        if (reg >= 0x04000400u && reg < 0x040005ccu) {
+            pc_dma_run_pending();
+            pc_gpu3d_port_write(reg, frame[data == 14 ? 13 : data]);
+            return;
+        }
+    }
     Run(site->instruction, frame);
 }
 
@@ -213,20 +233,22 @@ static int FindSite(uint32_t pc, uint32_t instruction) {
 bool dos_gx_ports_fault(uintptr_t address, void *context) {
     mcontext_t *m = &((ucontext_t *)context)->uc_mcontext;
     uint32_t pc = m->arm_pc;
-    if (address < ALIAS_FIRST || address >= ALIAS_END || (m->arm_cpsr & 0x20u) || pc < 0x01ff8000u ||
-        pc >= 0x02400000u) {
+    if (address < ALIAS_FIRST || address >= ALIAS_END || (m->arm_cpsr & 0x20u)) {
         return false;
     }
+    // Outside the game's code, a function of the module that was given the alias: carried out at each access, as its
+    // code isn't changed
+    const bool game = pc >= 0x01ff8000u && pc < 0x02400000u;
     volatile uint32_t *code = (volatile uint32_t *)(uintptr_t)pc;
     uint32_t instruction = *code;
     if (!Known(instruction)) {
         fprintf(stderr, "dos-mister: %08x at %08x reaches the 3D ports in a way not handled\n", instruction, pc);
         return false;
     }
-    int n = FindSite(pc, instruction);
+    int n = game ? FindSite(pc, instruction) : -1;
     if (n < 0) {
         static bool reported;
-        if (!reported) {
+        if (game && !reported) {
             reported = true;
             fprintf(stderr, "dos-mister: no room for more 3D port stubs; the rest fault each time\n");
         }
