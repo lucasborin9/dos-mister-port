@@ -514,6 +514,20 @@ index 9be6c75..c9d3492 100644
  }
  
  static void SoftwareRender(const Gpu3dPolygonList *list) {
+diff --git a/host/input.c b/host/input.c
+index 127c985..856a94e 100644
+--- a/host/input.c
++++ b/host/input.c
+@@ -562,6 +562,9 @@ void pc_input_poll(void) {
+     ReadAutopress();
+     ReadControl();
+     *BUTTON_XY_BUF = (uint16_t)((XY_ALL & ~sPressedXy) | XY_DEBUG);
++    // Game code that reads KEYINPUT itself rather than through the SDK (dos-mister: DoS's ARM code) finds it in the
++    // register's memory
++    *REG_KEYINPUT = pc_input_keyinput();
+ }
+ 
+ uint16_t pc_input_keyinput(void) {
 diff --git a/host/memmap.c b/host/memmap.c
 index 406f6a4..31083a9 100644
 --- a/host/memmap.c

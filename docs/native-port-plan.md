@@ -235,6 +235,21 @@ What it took, in order of the stops:
 
 Next: run to the title screen and through to a room (M5), with frames compared against the recomp; then on the MiSTer.
 
+## M5: title screen and menus (in progress)
+
+Status 2026-12-20, under qemu, with scripted presses:
+- Sound: DoS's SDK 2.0 sound commands have no PREPARE_SEQ / START_PREPARED_SEQ (the ROM's ARM7 switch has 32
+  cases), so every id from 2 up is two lower than the layer's. The layer's ARM7 adds 2 when built for SDK 2.0. Before
+  that, SHARED_WORK never arrived and the game stalled in the sound allocator after the intro movie.
+- Crash at frame ~1,280 (jump to 0): 0x02056b50, a three-instruction NitroSystem wrapper, was named WM_StartParent
+  by shape alone, so its calls went to the layer's wireless code, which later called game data as a callback.
+  Renamed back to func_02056b50; no other SDK name sits in the game or NitroSystem ranges.
+- Input: the game's own code reads KEYINPUT at 0x04000130, which the host only answered through the SDK. The host now
+  also writes it into the mapped register each poll. Start skips the intro; the title menu shows "Start game.", and
+  A on it opens the next screen, which asks for input on the touch screen.
+
+Next: scripted touches through the new-game screens into the first room, then frames against the recomp.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
