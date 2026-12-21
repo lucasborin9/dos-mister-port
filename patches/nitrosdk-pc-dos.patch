@@ -679,12 +679,60 @@ index 9be6c75..c9d3492 100644
  
  static void SoftwareRender(const Gpu3dPolygonList *list) {
 diff --git a/host/input.c b/host/input.c
-index 127c985..856a94e 100644
+index 127c985..02d2ceb 100644
 --- a/host/input.c
 +++ b/host/input.c
-@@ -562,6 +562,9 @@ void pc_input_poll(void) {
+@@ -432,6 +432,45 @@ static void ReadAutopress(void) {
+     }
+ }
+ 
++// dos-mister: with NITROSDK_PC_INPUT_LOG naming a file, the buttons and touches the game gets are written there as
++// NITROSDK_PC_AUTOPRESS reads them back ("@file"): with the same fixed clock, ROM and save the run plays again
++static void LogInput(void) {
++    static FILE *file;
++    static bool opened;
++    static uint32_t since;
++    static uint16_t pressed, xy;
++    static bool touching;
++    static unsigned int x, y;
++    uint32_t frame = pc_lcd_frame_count();
++
++    if (!opened) {
++        const char *path = SDL_getenv("NITROSDK_PC_INPUT_LOG");
++        opened = true;
++        file = path != NULL ? fopen(path, "w") : NULL;
++    }
++    if (file == NULL || (sPressed == pressed && sPressedXy == xy && sTouching == touching &&
++                         (!sTouching || (sTouchX == x && sTouchY == y)))) {
++        return;
++    }
++    if (frame > since) {
++        for (size_t i = 0; i < SDL_arraysize(sButtonNames); i++) {
++            if ((pressed & sButtonNames[i].keyinput) || (xy & sButtonNames[i].xy)) {
++                fprintf(file, "%u:%s*%u\n", since, sButtonNames[i].name, frame - since);
++            }
++        }
++        if (touching) {
++            fprintf(file, "%u:TOUCH@%u/%u*%u\n", since, x, y, frame - since);
++        }
++        fflush(file);
++    }
++    since = frame;
++    pressed = sPressed;
++    xy = sPressedXy;
++    touching = sTouching;
++    x = sTouchX;
++    y = sTouchY;
++}
++
+ static void ReadTouch(bool cursorTouch) {
+     MoveCursor(cursorTouch);
+     sTouching = false;
+@@ -561,7 +600,11 @@ void pc_input_poll(void) {
+     }
      ReadAutopress();
      ReadControl();
++    LogInput();
      *BUTTON_XY_BUF = (uint16_t)((XY_ALL & ~sPressedXy) | XY_DEBUG);
 +    // Game code that reads KEYINPUT itself rather than through the SDK (dos-mister: DoS's ARM code) finds it in the
 +    // register's memory
@@ -693,7 +741,7 @@ index 127c985..856a94e 100644
  
  uint16_t pc_input_keyinput(void) {
 diff --git a/host/lcd.c b/host/lcd.c
-index 320187e..1b32f91 100644
+index 320187e..f07b1ee 100644
 --- a/host/lcd.c
 +++ b/host/lcd.c
 @@ -324,6 +324,13 @@ void pc_lcd_init(void) {
@@ -737,6 +785,21 @@ index 320187e..1b32f91 100644
      }
      if (line == VISIBLE_LINES) {
          pc_dma_stop(PC_DMA_MAIN_MEMORY_DISPLAY);
+@@ -467,6 +483,14 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
+ 
+ // Sleeps until real time has caught up with the fixed clock, once it is ahead by more than PACE_LEAD_NS
+ static void Pace(void) {
++    // dos-mister, for tests: with NITROSDK_PC_UNPACED set, a fixed clock runs as fast as the work allows
++    static int unpaced = -1;
++    if (unpaced < 0) {
++        unpaced = SDL_getenv("NITROSDK_PC_UNPACED") != NULL;
++    }
++    if (unpaced) {
++        return;
++    }
+     uint64_t real = RealNs() - sStart;
+     if (sFixedNs > real + PACE_LEAD_NS) {
+         Delay(sFixedNs - real);
 diff --git a/host/memmap.c b/host/memmap.c
 index 406f6a4..8162b51 100644
 --- a/host/memmap.c
@@ -990,10 +1053,10 @@ index 0ffe018..55292d4 100644
          return -1;
      }
 diff --git a/sdk/nitro/arm7/snd.c b/sdk/nitro/arm7/snd.c
-index b6a3fd8..a742754 100644
+index b6a3fd8..e4cd773 100644
 --- a/sdk/nitro/arm7/snd.c
 +++ b/sdk/nitro/arm7/snd.c
-@@ -137,7 +137,16 @@ static void Execute(const SNDCommand *command) {
+@@ -137,11 +137,25 @@ static void Execute(const SNDCommand *command) {
      const uintptr_t *ptr = command->arg;
      const u32 arg[4] = {(u32)ptr[0], (u32)ptr[1], (u32)ptr[2], (u32)ptr[3]};
  
@@ -1011,6 +1074,15 @@ index b6a3fd8..a742754 100644
      case SND_COMMAND_SHARED_WORK:
          sSharedWork = (SNDSharedWork *)ptr[0];
          pc_snd_seq_set_shared_work(sSharedWork);
+         break;
++    case SND_COMMAND_START_SEQ:
++        // Prepared and started at once: how NitroSDK before 3.0 starts every sequence (dos-mister)
++        pc_snd_seq_prepare((int)arg[0], (const void *)ptr[1], arg[2], (const SNDBankData *)ptr[3]);
++        pc_snd_seq_start((int)arg[0]);
++        break;
+     case SND_COMMAND_STOP_SEQ:
+         pc_snd_seq_stop((int)arg[0]);
+         break;
 diff --git a/sdk/nitro/os/os_context.c b/sdk/nitro/os/os_context.c
 index 4254dec..64764ee 100644
 --- a/sdk/nitro/os/os_context.c

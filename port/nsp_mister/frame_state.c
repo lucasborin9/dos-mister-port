@@ -7,6 +7,7 @@
 //   DOS_FRAME_STATS=1        counts the frames that use each feature of the 2D and 3D engines, every 600 frames
 //   DOS_FRAME_DUMP=<file>    records whole frames for tools/gpuframe (they hold game data: never in the repository)
 //   DOS_FRAME_DUMP_EVERY=<n>, DOS_FRAME_DUMP_RUN=<n>   every n frames (60), n frames in a row (2)
+//   DOS_FRAME_DUMP_FROM=<n>  from frame n on. With the GPU drawing, only the recorded frames are drawn in software
 #include "frame_state.h"
 
 #include "gpu3d_internal.h"
@@ -31,6 +32,8 @@ static int sEvery = 60, sRun = 2;
 static uint8_t sPalette[0x800], sOam[0x800];
 static bool sPaletteMoved, sOamMoved;
 
+static int sFrom;
+
 static void Setup(void) {
     const char *v = getenv("DOS_FRAME_STATS");
     sStats = v && *v == '1';
@@ -40,9 +43,17 @@ static void Setup(void) {
     if ((v = getenv("DOS_FRAME_DUMP_EVERY")) && atoi(v) > 0) {
         sEvery = atoi(v);
     }
+    if ((v = getenv("DOS_FRAME_DUMP_FROM")) && atoi(v) > 0) {
+        sFrom = atoi(v);
+    }
     if ((v = getenv("DOS_FRAME_DUMP_RUN")) && atoi(v) > 0) {
         sRun = atoi(v);
     }
+}
+
+bool dos_frame_recorded(void) {
+    return sDump != NULL && g_dos_frame.number >= (uint32_t)sFrom &&
+           g_dos_frame.number % (uint32_t)sEvery < (uint32_t)sRun;
 }
 
 void dos_frame_start(void) {
@@ -246,7 +257,7 @@ void dos_frame_end(const uint32_t *software) {
     if (sStats) {
         Count();
     }
-    if (sDump != NULL && g_dos_frame.number % (uint32_t)sEvery < (uint32_t)sRun) {
+    if (dos_frame_recorded()) {
         Record(software);
     }
     dos_nsp_mister_draw(software);

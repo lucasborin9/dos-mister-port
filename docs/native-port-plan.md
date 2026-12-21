@@ -315,6 +315,19 @@ Still to do: measure on the MiSTer (`run_dos.sh measure`); frames against the re
 - Sound: 60 ms in reserve, refilled with silence when it runs dry, and up to ±0.5% of speed to hold it there. The speed
   line counts the gaps. On the PC with the emulated device: no gap in the 72 s of title and film.
 
+**Second MiSTer run** (2026-12-21, `measure` and 25,000 frames played, through the first boss):
+- No freeze, no software fallback. Logos and title 60 frames/s (~10 ms CPU a frame), the story ~59, the first street
+  50–53 (21 ms), play 37–53 (21–31 ms: 2D ~0.5, 3D 2.5–6, the rest the host and the game).
+- Faults found by playing, reproduced on the PC with the same presses, and fixed there:
+  - No music or sound effects: the host's sound processor didn't know command 0 (prepare and start a sequence).
+  - "Save failed": the backup wrapper gave `CARDi_RequestStreamCommand` its source and destination swapped.
+  - HP/MP display, item box, dialog borders and damage numbers blank: the game's ARM code starts DMAs with plain
+    stores, which the host sees only at its next register access. The SDK's many small transfers in a row (sprite
+    sheets put in 1D order, 32 bytes at a time) took each other's place and were lost. The four functions that start a
+    channel are now patched to do the transfer before returning (`dos_dma_set_params`).
+  - Checked over 9,300 frames to the first soul, and with the START menu opened and closed: the software and the GPU
+    pictures agree (44 frames, at least 99.998% of the pixels within 16/255 at the DS's size).
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking

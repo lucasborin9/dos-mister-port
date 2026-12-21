@@ -151,10 +151,10 @@ unsigned int dos_ctrdg_none(void) {
     return 0;
 }
 
-// DoS's SDK 2.0 backup requests, one function per request with the request fixed: (backup offset or memory, memory or
-// backup offset, length, callback, callback argument, async). The read sends READ_BACKUP; the write sends
-// PROGRAM_BACKUP then VERIFY_BACKUP for each 256-byte chunk (PXI commands 8 and 9 in func_020685b0). Both go to the SDK
-// layer's request, which works on the host's backup file
+// DoS's SDK 2.0 backup requests, one function per request with the request fixed: (backup offset, memory, length,
+// callback, callback argument, async), the offset first in both (its callers at 0x0200fcc8 and 0x02011db8). The read
+// sends READ_BACKUP; the write sends PROGRAM_BACKUP then VERIFY_BACKUP for each 256-byte chunk (PXI commands 8 and 9 in
+// func_020685b0). Both go to the SDK layer's request, which works on the host's backup file
 typedef void (*DosCardCallback)(void *arg);
 int CARDi_RequestStreamCommand(u32 src, u32 dst, u32 len, DosCardCallback callback, void *arg, int async, int request,
                                int retries, int mode);
@@ -162,12 +162,64 @@ int CARDi_RequestStreamCommand(u32 src, u32 dst, u32 len, DosCardCallback callba
 enum { DOS_CARD_REQ_READ_BACKUP = 6, DOS_CARD_REQ_PROGRAM_BACKUP = 8 };
 enum { DOS_CARD_MODE_RECV = 0, DOS_CARD_MODE_SEND_VERIFY = 2 };
 
-int dos_card_read_backup(u32 src, u32 dst, u32 len, DosCardCallback callback, void *arg, int async) {
-    return CARDi_RequestStreamCommand(src, dst, len, callback, arg, async, DOS_CARD_REQ_READ_BACKUP, 1,
+int dos_card_read_backup(u32 offset, u32 memory, u32 len, DosCardCallback callback, void *arg, int async) {
+    return CARDi_RequestStreamCommand(offset, memory, len, callback, arg, async, DOS_CARD_REQ_READ_BACKUP, 1,
                                       DOS_CARD_MODE_RECV);
 }
 
-int dos_card_program_backup(u32 src, u32 dst, u32 len, DosCardCallback callback, void *arg, int async) {
-    return CARDi_RequestStreamCommand(src, dst, len, callback, arg, async, DOS_CARD_REQ_PROGRAM_BACKUP, 10,
+int dos_card_program_backup(u32 offset, u32 memory, u32 len, DosCardCallback callback, void *arg, int async) {
+    return CARDi_RequestStreamCommand(memory, offset, len, callback, arg, async, DOS_CARD_REQ_PROGRAM_BACKUP, 10,
                                       DOS_CARD_MODE_SEND_VERIFY);
+}
+
+// The four functions through which the game's SDK starts a DMA channel (ITCM, 0x01ffe25c-0x01ffe3b7): source,
+// destination, then the control word. The DS runs the transfer as the last store lands. The host sees the stores of
+// the game's ARM code only at its next register access: until then a second transfer took the first one's place (the
+// SDK itself does that to channel 0, with a word from 0 to 0 after each), and the game's wait for the enable bit went
+// on until the host's stall check, ~4 ms. So the transfer is done here, before returning
+#define DMA_REG(no, i) (*(volatile u32 *)(0x040000b0u + 12 * (no) + 4 * (i)))
+#define DMA_ENABLE 0x80000000u
+#define DMA_IRQ 0x40000000u
+#define DMA_START_MODE 0x38000000u
+#define DMA_REPEAT 0x02000000u
+#define DMA_32BIT 0x04000000u
+
+// The whole range lies in main RAM, or in palette, VRAM or OAM short of their mirrors
+static int DmaMemory(u32 address, u32 size) {
+    const u32 end = address + size;
+    return (address >= 0x02000000u && end <= 0x02800000u) || (address >= 0x05000000u && end <= 0x05000800u) ||
+           (address >= 0x06000000u && end <= 0x068a4000u) || (address >= 0x07000000u && end <= 0x07000800u);
+}
+
+static void StartDma(u32 no, u32 src, u32 dest, u32 ctrl) {
+    const u32 units = ctrl & 0x1fffffu, unit = (ctrl & DMA_32BIT) ? 4 : 2, size = units * unit;
+    const u32 srcFixed = ((ctrl >> 23) & 3) == 2;
+
+    DMA_REG(no, 0) = src;
+    DMA_REG(no, 1) = dest;
+    if ((ctrl & DMA_ENABLE) && !(ctrl & (DMA_IRQ | DMA_START_MODE | DMA_REPEAT)) && units != 0 &&
+        ((ctrl >> 21) & 3) == 0 && (srcFixed || ((ctrl >> 23) & 3) == 0) && !((src | dest) & (unit - 1)) &&
+        DmaMemory(src, srcFixed ? unit : size) && DmaMemory(dest, size)) {
+        if (unit == 4) {
+            const volatile u32 *from = (const volatile u32 *)src;
+            volatile u32 *to = (volatile u32 *)dest;
+            for (u32 i = 0; i < units; i++) {
+                to[i] = srcFixed ? *from : from[i];
+            }
+        } else {
+            const volatile u16 *from = (const volatile u16 *)src;
+            volatile u16 *to = (volatile u16 *)dest;
+            for (u32 i = 0; i < units; i++) {
+                to[i] = srcFixed ? *from : from[i];
+            }
+        }
+        DMA_REG(no, 2) = ctrl & ~DMA_ENABLE;
+        return;
+    }
+    DMA_REG(no, 2) = ctrl;
+    (void)pc_host->hw_reg(0x040000b8u + 12 * no); // the host runs what is due
+}
+
+void dos_dma_set_params(u32 no, u32 src, u32 dest, u32 ctrl) {
+    StartDma(no, src, dest, ctrl);
 }

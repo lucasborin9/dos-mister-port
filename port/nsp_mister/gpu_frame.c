@@ -158,7 +158,7 @@ void dos_gpu_frame_plan(void) {
             }
         }
         sLate[engine] = NULL;
-        sSoftware[engine] = why != NULL;
+        sSoftware[engine] = why != NULL || dos_frame_recorded();
         if (why != NULL) {
             if (g_dos_gpu_times.reason[engine] != why) {
                 fprintf(stderr, "[gpu] frame %u: engine %c in software: %s\n", g_dos_frame.number, "AB"[engine], why);

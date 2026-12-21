@@ -24,6 +24,8 @@ extern DosFrame g_dos_frame;
 void dos_frame_start(void);
 void dos_frame_line(int y);
 void dos_frame_end(const uint32_t *software);
+// Whether this frame is recorded, so that it has to be drawn in software
+bool dos_frame_recorded(void);
 // The registers as they are now, as a band that starts at line y
 void dos_frame_read_band(DosFrameBand *band, int y);
 

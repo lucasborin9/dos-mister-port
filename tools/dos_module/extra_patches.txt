@@ -53,3 +53,9 @@ CTRDG_IsAgbCartridge                dos_ctrdg_none
 0x020684e0                          dos_card_read_backup      # task func_02068690: DC_InvalidateRange, READ_BACKUP
 0x02068410                          dos_card_program_backup   # task func_020685b0: PROGRAM_BACKUP + VERIFY_BACKUP
 0x02067d7c                          CARD_WaitBackupAsync      # sleeps while busy (flag 4), returns result == success
+
+# Starting a DMA channel (MIi_DmaSetParams and its _wait and _noInt variants, in ITCM): the transfer done at once
+0x01ffe25c                          dos_dma_set_params   # _wait_noInt; both waits put a dummy on channel 0 after it
+0x01ffe2bc                          dos_dma_set_params   # _noInt
+0x01ffe2f4                          dos_dma_set_params   # _wait
+0x01ffe368                          dos_dma_set_params   # callbacks: the DMA's interrupt, or the 3D FIFO's

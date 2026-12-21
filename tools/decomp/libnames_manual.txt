@@ -280,3 +280,11 @@
 0x02050160 NNS_FndAllocFromFrmHeapEx # 0.97 to pokediamond's
 0x020501a4 NNS_FndDestroyFrmHeap     # between Alloc and Create in the reversed order
 0x020501b0 NNS_FndCreateFrmHeapEx    # 0.94 to pokediamond's
+# From the game's save code (0x02011f98: take a lock ID, identify the backup, lock it), read by hand (M6)
+0x0205ed40 OS_GetLockID              # first free bit of two words by CLZ, + 0x40 / 0x60; -3 when none is left (M1 had OS_TryLockCartridge)
+0x0205ed98 OS_ReleaseLockID          # sets the bit again
+0x02067d60 CARD_IsAvailable          # card work flags != 0; CARD_Init is called when 0 (M1 had RTCi_ConvertTimeToSecond)
+0x02067d7c CARD_WaitBackupAsync      # sleeps while busy (flag 4), returns result == success
+0x02067dd8 CARD_Enable               # stores the enable word
+0x02067de8 CARD_CheckEnabled         # OS_Terminate unless CARD_IsEnabled
+0x02067e14 CARD_IsEnabled            # reads the enable word (M1 had CARD_GetResultCode)
