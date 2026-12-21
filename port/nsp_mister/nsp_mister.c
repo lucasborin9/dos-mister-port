@@ -254,7 +254,14 @@ static void WaitDrawn(void) {
     }
 }
 
-extern void (*pc_vram_texture_guard)(void);
+// A bank of 3D textures is about to be mapped elsewhere, for the game to write to
+extern void (*pc_vram_texture_guard)(int bank);
+bool dos_gl3d_bank_moves(int bank);
+static void GuardTextures(int bank) {
+    if (!dos_gl3d_bank_moves(bank)) {
+        WaitDrawn();
+    }
+}
 
 static void OpenThread(void) {
     const char *want = getenv("DOS_GPU_THREAD");
@@ -268,7 +275,7 @@ static void OpenThread(void) {
         return;
     }
     pthread_detach(thread);
-    pc_vram_texture_guard = WaitDrawn;
+    pc_vram_texture_guard = GuardTextures;
     sThread = true;
 }
 

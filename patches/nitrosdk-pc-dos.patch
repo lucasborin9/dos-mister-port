@@ -1701,7 +1701,7 @@ index 0ffe018..55292d4 100644
          return -1;
      }
 diff --git a/host/vram.c b/host/vram.c
-index 8866b3a..1556121 100644
+index 8866b3a..2065082 100644
 --- a/host/vram.c
 +++ b/host/vram.c
 @@ -48,6 +48,8 @@ static uint8_t *sLinear;
@@ -1713,7 +1713,7 @@ index 8866b3a..1556121 100644
  
  static uint8_t Cnt(PcVramBank bank) {
      return REG_VRAMCNT[sBanks[bank].cntIndex];
-@@ -97,7 +99,62 @@ static uint32_t CpuAddress(PcVramBank bank, uint8_t cnt) {
+@@ -97,7 +99,61 @@ static uint32_t CpuAddress(PcVramBank bank, uint8_t cnt) {
      }
  }
  
@@ -1758,15 +1758,14 @@ index 8866b3a..1556121 100644
 +    return true;
 +}
 +
-+void (*pc_vram_texture_guard)(void);
++void (*pc_vram_texture_guard)(int bank);
 +
  static bool Remap(void) {
 +    // dos-mister: a texture bank taken away, for the game to write to, while the GPU's thread may still read it
 +    for (int bank = PC_VRAM_A; bank <= PC_VRAM_D && pc_vram_texture_guard != NULL; bank++) {
 +        const uint8_t was = sMappedRegs[sBanks[bank].cntIndex];
 +        if ((was & 0x87) == 0x83 && was != Cnt(bank)) {
-+            pc_vram_texture_guard();
-+            break;
++            pc_vram_texture_guard(bank);
 +        }
 +    }
 +    if (RemapChanged()) {
@@ -1776,7 +1775,7 @@ index 8866b3a..1556121 100644
      // Where no bank is, the CPU sees memory of its own, which reads 0 until written
      if (mmap((void *)VRAM_ADDRESS, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1,
               0) == MAP_FAILED) {
-@@ -138,6 +195,7 @@ bool pc_vram_reset(void) {
+@@ -138,6 +194,7 @@ bool pc_vram_reset(void) {
  void pc_vram_register_access(uintptr_t addr) {
      if (addr >= VRAMCNT_FIRST && addr <= VRAMCNT_LAST) {
          sPending = true;
@@ -1785,7 +1784,7 @@ index 8866b3a..1556121 100644
      }
  }
 diff --git a/host/vram.h b/host/vram.h
-index 9ee9ff8..88d18a4 100644
+index 9ee9ff8..55d860b 100644
 --- a/host/vram.h
 +++ b/host/vram.h
 @@ -40,6 +40,9 @@ void pc_vram_sync(void);
@@ -1793,7 +1792,7 @@ index 9ee9ff8..88d18a4 100644
  
  // A bank's own memory, which display capture writes too, and its control byte
 +// Called before a bank that held 3D textures is mapped elsewhere, when set
-+extern void (*pc_vram_texture_guard)(void);
++extern void (*pc_vram_texture_guard)(int bank);
 +
  uint8_t *pc_vram_bank(PcVramBank bank);
  uint8_t pc_vram_bank_cnt(PcVramBank bank);

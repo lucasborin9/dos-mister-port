@@ -295,8 +295,17 @@ static void ReadRegs(void) {
 }
 
 // Everything but the textures that a list drawn later, on another thread, depends on: the registers, the slots, and
-// the palettes, which the game rewrites every frame. The textures stay in place (pc_vram_texture_guard)
+// the palettes, which the game rewrites every frame. The textures stay in place (pc_vram_texture_guard), but for the
+// banks that the game took away to write to in the last frames, as some rooms do every frame: those are copied too
 static bool sHeld;
+static int sMoves[4];      // the frames for which a bank is still copied
+static bool sCopied[4];    // whether the frame held has a copy of the bank
+static uint8_t sBankCopy[4][0x20000];
+// The bank is taken away now. Whether the frame held can go on being drawn meanwhile
+bool dos_gl3d_bank_moves(int bank) {
+    sMoves[bank] = 60;
+    return sCopied[bank];
+}
 void dos_gl3d_hold(void) {
     static uint8_t palettes[6][PALETTE_SLOT_SIZE];
     ReadRegs();
@@ -306,6 +315,17 @@ void dos_gl3d_hold(void) {
             memcpy(palettes[i], sPal[i], PALETTE_SLOT_SIZE);
             sPal[i] = palettes[i];
         }
+    }
+    for (int bank = 0; bank < 4; bank++) {
+        sCopied[bank] = false;
+        for (int slot = 0; slot < 4 && sMoves[bank] > 0; slot++) {
+            if (sTex[slot] == pc_vram_bank((PcVramBank)bank)) {
+                memcpy(sBankCopy[bank], sTex[slot], sizeof sBankCopy[bank]);
+                sTex[slot] = sBankCopy[bank];
+                sCopied[bank] = true;
+            }
+        }
+        sMoves[bank] -= sMoves[bank] > 0;
     }
     sHeld = true;
 }

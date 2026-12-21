@@ -358,7 +358,7 @@ core was full and the other about 85% idle. The profile: mixer 14%, 3D commands 
 - The GPU's calls run on a thread of their own on the second core (`nsp_mister.c`). After a frame's last line, the game's
   thread copies what the drawing needs (`dos_gpu_frame_take`: registers, 2D memory, OAM, palettes) and goes on; the
   polygon lists rotate through three. Textures stay in place, and the host waits for the drawing before it maps one of
-  their banks elsewhere. `DOS_GPU_THREAD=0` turns it off. `DOS_GPU_SUM=<file>` (with the fake display) writes a sum of
+  their banks elsewhere; a bank that moves again and again, as in the castle's first rooms, is copied with the rest. `DOS_GPU_THREAD=0` turns it off. `DOS_GPU_SUM=<file>` (with the fake display) writes a sum of
   each frame's textures, vertices and draws: the same over 9,300 frames with and without the thread.
 - VRAM: DoS moves one bank away and back every frame, and the host mapped all of VRAM anew each time (11 mappings a
   frame). Now only the bank that moved.
