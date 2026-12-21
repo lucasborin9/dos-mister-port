@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
+#include <time.h>
 
 #define DS_W 256
 #define DS_H 192
@@ -44,7 +46,39 @@ static void Swizzle(uint32_t *out, const uint32_t *in) {
     }
 }
 
+unsigned int pc_lcd_frame_count(void);
+
+static double Seconds(struct timeval t) {
+    return (double)t.tv_sec + (double)t.tv_usec / 1e6;
+}
+
+// Every 5 seconds: the DS frames that passed, those shown, and the process's CPU time on all threads
+static void LogSpeed(void) {
+    static double last, lastCpu;
+    static unsigned int lastFrames, shown;
+    struct timespec now;
+    struct rusage use;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    double t = (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+    shown++;
+    if (last != 0 && t - last < 5) {
+        return;
+    }
+    getrusage(RUSAGE_SELF, &use);
+    double cpu = Seconds(use.ru_utime) + Seconds(use.ru_stime);
+    unsigned int frames = pc_lcd_frame_count();
+    if (last != 0) {
+        fprintf(stderr, "[dos-speed] frame %u: %.1f DS frames/s, %.1f shown/s, %.1f ms CPU per shown frame\n", frames,
+                (frames - lastFrames) / (t - last), shown / (t - last), (cpu - lastCpu) * 1000 / shown);
+    }
+    last = t;
+    lastCpu = cpu;
+    lastFrames = frames;
+    shown = 0;
+}
+
 void dos_nsp_mister_present(const uint32_t *frame) {
+    LogSpeed();
     static uint32_t top[DS_W * DS_H], bottom[DS_W * DS_H];
     Swizzle(top, frame);
     Swizzle(bottom, frame + DS_W * DS_H);
