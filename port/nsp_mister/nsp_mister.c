@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <time.h>
@@ -34,8 +35,17 @@ __attribute__((constructor)) static void MapJumpPage(void) {
     }
 }
 
+// DOS_NSP_FAKE_DISPLAY=1: the host goes the way it goes on the MiSTer, with nothing shown, for tests under qemu
+static bool Fake(void) {
+    static int fake = -1;
+    if (fake < 0) {
+        fake = getenv("DOS_NSP_FAKE_DISPLAY") != NULL;
+    }
+    return fake != 0;
+}
+
 bool dos_nsp_mister_active(void) {
-    return dos_mister_present_active();
+    return Fake() || dos_mister_present_active();
 }
 
 // ABGR8888 (bytes R, G, B, A) to the presenter's ARGB8888 (bytes B, G, R, A)
@@ -53,7 +63,7 @@ static double Seconds(struct timeval t) {
 }
 
 // Every 5 seconds: the DS frames that passed, those shown, and the process's CPU time on all threads
-static void LogSpeed(void) {
+static void LogSpeed(const uint32_t *frame) {
     static double last, lastCpu;
     static unsigned int lastFrames, shown;
     struct timespec now;
@@ -65,11 +75,18 @@ static void LogSpeed(void) {
         return;
     }
     getrusage(RUSAGE_SELF, &use);
+    // How much of each screen isn't black, to tell a game that draws nothing from a picture that gets lost
+    int lit[2] = {0, 0};
+    for (int i = 0; i < DS_W * DS_H * 2; i++) {
+        lit[i >= DS_W * DS_H] += (frame[i] & 0xffffffu) != 0;
+    }
     double cpu = Seconds(use.ru_utime) + Seconds(use.ru_stime);
     unsigned int frames = pc_lcd_frame_count();
     if (last != 0) {
-        fprintf(stderr, "[dos-speed] frame %u: %.1f DS frames/s, %.1f shown/s, %.1f ms CPU per shown frame\n", frames,
-                (frames - lastFrames) / (t - last), shown / (t - last), (cpu - lastCpu) * 1000 / shown);
+        fprintf(stderr, "[dos-speed] frame %u: %.1f DS frames/s, %.1f shown/s, %.1f ms CPU per shown frame, lit "
+                        "%d%% %d%%\n", frames,
+                (frames - lastFrames) / (t - last), shown / (t - last), (cpu - lastCpu) * 1000 / shown,
+                lit[0] * 100 / (DS_W * DS_H), lit[1] * 100 / (DS_W * DS_H));
     }
     last = t;
     lastCpu = cpu;
@@ -78,7 +95,22 @@ static void LogSpeed(void) {
 }
 
 void dos_nsp_mister_present(const uint32_t *frame) {
-    LogSpeed();
+    LogSpeed(frame);
+    if (Fake()) {
+        // The frame's sum says whether anything is drawn; the first frame takes as long as Pinedra's start does
+        static unsigned int count;
+        uint32_t sum = 0;
+        for (int i = 0; i < DS_W * DS_H * 2; i++) {
+            sum = sum * 31 + (frame[i] & 0xffffffu);
+        }
+        if (count % 60 == 0) {
+            fprintf(stderr, "[fake] shown %u sum %08x\n", count, sum);
+        }
+        if (count++ == 0) {
+            nanosleep(&(struct timespec){2, 0}, NULL);
+        }
+        return;
+    }
     static uint32_t top[DS_W * DS_H], bottom[DS_W * DS_H];
     Swizzle(top, frame);
     Swizzle(bottom, frame + DS_W * DS_H);

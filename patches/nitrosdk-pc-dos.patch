@@ -1,5 +1,5 @@
 diff --git a/host/crash.c b/host/crash.c
-index 5523ea7..f53501d 100644
+index 5523ea7..51778a2 100644
 --- a/host/crash.c
 +++ b/host/crash.c
 @@ -129,11 +129,35 @@ static void PrintBacktrace(void) {
@@ -89,8 +89,34 @@ index 5523ea7..f53501d 100644
      PrintBacktrace();
      pc_lcd_report(stderr);
      _exit(128 + signal);
-@@ -150,13 +218,19 @@ static void Report(int signal, siginfo_t *info, void *context) {
+@@ -148,15 +216,72 @@ static void Report(int signal, siginfo_t *info, void *context) {
+ 
+ // SIGUSR1 asks the host to stop, as a playtest's watchdog does with a game that hangs or makes no progress. It is no
  // crash: the backtrace shows where the main thread, which runs the game, was when it was stopped
++#if defined(__arm__)
++unsigned long pc_fiber_saved_sp(unsigned int fiber);
++
++// dos-mister: the return addresses on a stack, newest first, in the game's code and the module
++static void Calls(const char *label, unsigned long sp) {
++    fprintf(stderr, "  %s:", label);
++    // Up to the end of the page the stack goes on in, as a new thread's starts at its stack's very top
++    int words = (int)((4096 - (sp & 4095)) / 4) + 512;
++    for (int i = 0, shown = 0; i < words && shown < 60; i++) {
++        unsigned long word = ((const unsigned long *)sp)[i];
++        Dl_info where;
++        if (word >= 0x01ff8000ul && word < 0x02400000ul) {
++            fprintf(stderr, " %08lx", word);
++            shown++;
++        } else if (word > 0x20000000ul && dladdr((void *)word, &where) && where.dli_sname != NULL &&
++                   word - (unsigned long)where.dli_saddr < 0x4000) {
++            fprintf(stderr, " %s+%lx", where.dli_sname, word - (unsigned long)where.dli_saddr);
++            shown++;
++        }
++    }
++    fprintf(stderr, "\n");
++}
++#endif
++
  static void Stop(int signal, siginfo_t *info, void *context) {
      (void)info;
 -    (void)context;
@@ -105,6 +131,33 @@ index 5523ea7..f53501d 100644
 +        const mcontext_t *m = &((const ucontext_t *)context)->uc_mcontext;
 +        fprintf(stderr, "  pc %08lx lr %08lx sp %08lx cpsr %08lx r0 %08lx r1 %08lx r2 %08lx r3 %08lx\n", m->arm_pc,
 +                m->arm_lr, m->arm_sp, m->arm_cpsr, m->arm_r0, m->arm_r1, m->arm_r2, m->arm_r3);
++        Where("pc", m->arm_pc);
++        Where("lr", m->arm_lr);
++        // dos-mister: the calls this thread is in, and the saved stack of each of the game's other threads
++        // (NitroSDK 2.0: OSi_ThreadInfo.list, OSThread: context, state, next, id, priority)
++        Calls("this thread", m->arm_sp);
++        for (unsigned int fiber = 1; fiber <= 64; fiber++) {
++            unsigned long saved = pc_fiber_saved_sp(fiber);
++            if (saved != 0) {
++                char name[32];
++                snprintf(name, sizeof(name), "fiber %u", fiber);
++                Calls(name, saved);
++            }
++        }
++        const unsigned long *thread = *(const unsigned long *const *)(0x0219a8c0ul + 0xc);
++        for (int i = 0; i < 16 && (unsigned long)thread >= 0x02000000ul && (unsigned long)thread < 0x02800000ul; i++) {
++            fprintf(stderr, "  OSThread %08lx:", (unsigned long)thread);
++            for (int w = 0; w < 48; w++) {
++                fprintf(stderr, " %lx", thread[w]);
++            }
++            fprintf(stderr, "\n");
++            thread = (const unsigned long *)thread[0x68 / 4];
++        }
++        fprintf(stderr, "  DISPCNT %08x %08x bright %04x %04x IME %x KEYINPUT %04x XY %04x IPCSYNC %04x IPCFIFO %04x\n",
++                *(volatile unsigned *)0x04000000, *(volatile unsigned *)0x04001000, *(volatile unsigned short *)0x0400006c,
++                *(volatile unsigned short *)0x0400106c, *(volatile unsigned *)0x04000208,
++                *(volatile unsigned short *)0x04000130, *(volatile unsigned short *)0x027fffa8,
++                *(volatile unsigned short *)0x04000180, *(volatile unsigned short *)0x04000184);
 +    }
 +#endif
      PrintBacktrace();
@@ -144,6 +197,24 @@ index 9b08912..9f92499 100644
          state->reloadDest = state->dest;
          state->pending = false;
      }
+diff --git a/host/fiber.c b/host/fiber.c
+index 18084a3..805bfbc 100644
+--- a/host/fiber.c
++++ b/host/fiber.c
+@@ -193,3 +193,13 @@ bool pc_fiber_stack(uintptr_t address, uintptr_t *low, uintptr_t *high) {
+ unsigned int pc_fiber_current(void) {
+     return sCurrent;
+ }
++
++#if defined(__arm__)
++// dos-mister: where a fiber that isn't running left its stack, or 0, for the report of a stopped game (crash.c)
++unsigned long pc_fiber_saved_sp(unsigned int fiber) {
++    if (fiber < 1 || fiber > FIBER_COUNT || !sFibers[fiber - 1].used || fiber == sCurrent) {
++        return 0;
++    }
++    return sFibers[fiber - 1].context.uc_mcontext.arm_sp;
++}
++#endif
 diff --git a/host/gpu3d.c b/host/gpu3d.c
 index a4eb51e..8e10468 100644
 --- a/host/gpu3d.c
