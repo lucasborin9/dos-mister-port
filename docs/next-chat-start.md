@@ -1,4 +1,4 @@
-# Starting a new chat: where the DoS MiSTer port stands (2026-12-22)
+# Starting a new chat: where the DoS MiSTer port stands (2026-12-22, evening)
 
 Paste this into the new chat: "Read docs/next-chat-start.md, then docs/native-port-plan.md, and go on from there."
 
@@ -22,9 +22,9 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 
 ## State now
 
-- **Everything is committed.** Up to `afd7fb8` (the slime fix) and the commit that adds this document. Pushed up to
-  `814f629`; the commits after it are local.
-- **The user's package**, `dist/dos-native`, holds the slime fix. Install by copying the folder to
+- **Everything is committed.** Up to the texture-versions commit (2026-12-22). Pushed up to `814f629`; the commits
+  after it are local.
+- **The user's package**, `dist/dos-native`, holds the texture versions (2026-12-22). Install by copying the folder to
   `/media/fat/dos-native/` and run `sh /media/fat/dos-native/run_dos.sh 1200` (20 minutes). The script also has
   `measure` and `replay dos-<time>` modes, and every run brings back `.log`, `.inputs`, `.sav` and `.frames`.
 - **What works:** boot to the end of play tested so far (up to the second boss), sound, saves, the menus and HUD,
@@ -43,15 +43,12 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 
 ## What to fix next, in order
 
-1. **Frame drops at the first boss and in the snowy area.** In run `dos-20261221-162328` the late frames cluster in
-   frames 43,000–57,000, worst at 48,000–50,000 (171 and 189 late per 1,000). There, drawing takes 16–27 ms, against a
-   16.7 ms frame. Elsewhere 0–9 per 1,000 are late.
-   - First, replay that run on the PC (`tools/wsl/run1.sh` with `@dos-20261221-162328.inputs`, its `.sav` and clock
-     `16:23`). Record frames 42,000–57,000 with `DOS_FRAME_DUMP_EVERY` and make a contact sheet (`sheet.py`) to name
-     the rooms.
-   - Then measure where the drawing time goes before changing anything. That means texture decode and upload,
-     hashing, batches and state changes, and Pinedra's GPU time. On the MiSTer, `run_dos.sh replay dos-20261221-162328`
-     gives a profile. Estimate the gain of each idea against the gap first.
+1. **Frame drops at the first boss and in the snowy area: fixed on the PC, to be checked on the MiSTer.** Those rooms
+   switch texture palettes back and forth every frame, and each switch was decoded and uploaded again. Each texture now
+   keeps its last four contents (plan, M6, "Drops in the snowy forest"). Uploads there fell by 94%. Check: the user
+   plays that stretch again, or runs `run_dos.sh replay dos-20261221-162328 43000 50000` (about 15 minutes), and
+   `tools/frame_times.py` on the new `.frames`, which now also lists uploads. In those rooms the game's thread takes
+   13–15 ms a frame, which is what's left to watch.
 2. **Fog is not drawn by the GPU path.** Some castle rooms use it (DISP3DCNT 0x0399, fog colour 0, offset 0x0062, linear
    table 00,04,08…7c, shift 3, polygons with attr bit 15), and without it those walls look too bright. Add it in
    `port/gl3d/gpu3d_gl.c` and check against the software pictures with `gf.sh`.
@@ -95,12 +92,12 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 ## Leftovers that can be deleted (game data, never commit)
 
 In the container:
-- `/src/frames/{ba3,ba4,sl1,look,hud,hud2}.dosf`
+- `/src/frames/{ba3,ba4,sl1,look,hud,hud2,hb,hf}.dosf`
 - `/src/{fo,fn}.dosf`, `/src/{in.txt,rec.sums,console.bin}`
 - `/src/dos_module_t.so`, `/src/dos_module.keep`
 - `/src/nsp-armhf.{old,r2,r3}`
 - `/tmp/{r-*,ab-*,em-*}`
 
 In WSL:
-- `~/dos-mister/blink/`, `~/dos-mister/{gf,gfh,gpuframe-head}`
+- `~/dos-mister/blink/`, `~/dos-mister/{gf,gfh,gfv,gfo,gpuframe-head,gpuframe-old,gpuframe-new}`
 - `~/dos-mister/pmodel/cap*`, which hold the captured texture memory

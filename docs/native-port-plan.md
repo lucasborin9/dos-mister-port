@@ -406,6 +406,30 @@ stores; so far only the slimes are seen to draw. Checked by replaying both recor
 - Texture memory doesn't change between a frame's first line and its end (three runs, every frame), so taking it at the
   end is right. DoS always asks for the manual order of translucent polygons.
 
+**Drops in the snowy forest and at the first boss** (2026-12-22, run `dos-20261221-162328`, replayed under qemu: the
+replay takes the same course as on the MiSTer):
+- Frames 44,000–57,000 are the snowy forest, 48,000–49,700 the first boss (Flying Armor, on the bridge). There the game's
+  thread takes 13–15 ms a frame and the drawing alternates between ~2 ms and 8–27 ms frame by frame.
+- The frame log now also says what each frame's drawing did (2D and 3D times, polygons, 3D draws, texture uploads and
+  their texels, cache flushes, stencil, 2D tiles and sprites). In that stretch the 3D renderer uploaded 55,000–100,000
+  texels a frame, against 5,800 before it. Set against the MiSTer's times for the same frames: drawing 2.7 ms in frames
+  without uploads, 11.4 ms with 100,000–200,000 texels, 15.7 ms with more; every frame whose drawing passed 16 ms
+  uploaded textures.
+- The cause: the forest's backdrop and the boss room are a grid of 128 x 128 four-colour textures whose palettes the game
+  switches back and forth every frame. Their texels stay the same, so the cache, which held one version per texture,
+  decoded and uploaded all of them each time (13 textures a frame at the boss). Of the 38,000 uploads again to frame
+  49,000, 98.6% went back to contents that texture had before.
+- Now each texture keeps its last four contents uploaded (`VERSIONS` in `port/gl3d/gpu3d_gl.c`; eight would save another
+  0.05 uploads a frame). Pinedra's texture heap is ~150 MB, so the extra versions don't matter. The replay again, to
+  frame 58,000: the same polygons and 3D draws in every frame; uploads 76,199 → 12,517 over the run, 58,476 → 3,432 in
+  frames 44,000–57,000 (texels 1.25 → 0.21 billion over the run).
+- Checked: recorded frames 44,000–50,000 (three in a row every 50), street and demo, at 1x and big: the same pictures as
+  before (same figures, worst frames the same to the byte). On the PC the forest stretch draws in 2.3 ms a frame
+  instead of 6.1. Package under qemu and the emulated Pinedra driver to frame 2,600: clean.
+- `run_dos.sh replay dos-<time> [from] [to]` profiles any stretch of a run, not just 6,500–15,000.
+- Still to see on the MiSTer: the game's thread at 13–15 ms in those rooms leaves little room, and Pinedra's paletted
+  textures (its driver applies a draw's palette) would make palette switches cheap in general.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking

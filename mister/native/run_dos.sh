@@ -4,8 +4,9 @@
 #   sh /media/fat/dos-native/run_dos.sh measure  plays by itself to the first fight (~3.5 min) and notes where the time goes
 #                                                 from the first street on; leave the controller alone. It starts
 #                                                 without a save and never touches yours
-#   sh /media/fat/dos-native/run_dos.sh replay dos-<time>  plays a run of yours again from its .inputs and .sav (up to
-#                                                 frame 15000, ~5 min) and notes where the time goes; same rules
+#   sh /media/fat/dos-native/run_dos.sh replay dos-<time> [from] [to]  plays a run of yours again from its .inputs and
+#                                                 .sav up to frame <to> (default 15000, ~5 min; 60 frames a second) and
+#                                                 notes where the time goes from frame <from> on (default 6500); same rules
 # Needs your own ROM (USA) in this folder as "Castlevania - Dawn of Sorrow (USA).nds". It is read, never changed; your
 # save is the .sav file next to it.
 # The game's screen is shown at 2x (every DS pixel the same size), the other one small in the corner: Select+L hides it,
@@ -116,10 +117,11 @@ elif [ "$SECS" = replay ]; then
   ln -s "$ROM" "$WORK/measure.nds"
   ROM="$WORK/measure.nds"
   [ -f "$RUN.sav" ] && cp "$RUN.sav" "$WORK/measure.sav"
+  FROM="${3:-6500}" TO="${4:-15000}"
   PROFILE="$HERE/lib/libpcprof.so"
-  LINES_SHOWN=60 run "replay, fixed clock" 420 NITROSDK_PC_FIXED_TIME="$CLOCK" NITROSDK_PC_EXIT_FRAME=15000 \
+  LINES_SHOWN=60 run "replay, fixed clock" $((TO / 50 + 120)) NITROSDK_PC_FIXED_TIME="$CLOCK" NITROSDK_PC_EXIT_FRAME="$TO" \
     XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="@$RUN.inputs" \
-    PND_FRAMELOG="$WORK/driver" DOS_PROFILE_FROM=6500 PCPROF_OUT="$WORK/profile"
+    PND_FRAMELOG="$WORK/driver" DOS_PROFILE_FROM="$FROM" PCPROF_OUT="$WORK/profile"
   [ -f "$WORK/profile" ] && cp "$WORK/profile" "$HERE/${NAME%.log}.profile"
 else
   # The DS's clock waits for the work. With the real clock a frame falls due every 16.7 ms whether or not the last one

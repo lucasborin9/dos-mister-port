@@ -584,12 +584,18 @@ static uint32_t HashTexture(const TexInfo *t, uint32_t h) {
 }
 
 #define CACHE_SIZE 4096 // a power of two
+// A texture's earlier contents stay uploaded too, the last used first: some rooms switch a palette back and forth
+// every frame (the snowy forest's backdrop, the first boss's room), and each switch cost a decode and an upload
+#define VERSIONS 3
 typedef struct CacheEntry {
     uint64_t key; // 0: empty
     uint32_t hash, texels; // HashTexture's sum, HashTexels's
     uint32_t stamp[2];     // sTexStamp of the texels' first and last slot when they were summed
     uint32_t checkedFrame;
     unsigned name;
+    int versions;                   // earlier contents kept, the last used first
+    uint32_t versionHash[VERSIONS]; // their HashTexture sums
+    unsigned versionName[VERSIONS];
 } CacheEntry;
 static CacheEntry sCache[CACHE_SIZE];
 static int sCacheUsed;
@@ -600,12 +606,17 @@ static uint32_t sDecoded[1024 * 1024];
 unsigned long long g_dos_gl_stats[4];
 double g_dos_gl_issue_seconds;
 unsigned long long g_dos_gl_stencil_frames;
+// For DOS_FRAME_LOG: the texels uploaded, and the times the cache was full and emptied
+unsigned long long g_dos_gl_uploaded_texels, g_dos_gl_cache_flushes;
 int g_dos_gl_ready; // set once a context is open
 
 static void FlushCache(void) {
     for (int i = 0; i < CACHE_SIZE; i++) {
         if (sCache[i].key != 0) {
             gl_DeleteTextures(1, &sCache[i].name);
+            if (sCache[i].versions > 0) {
+                gl_DeleteTextures(sCache[i].versions, sCache[i].versionName);
+            }
         }
     }
     memset(sCache, 0, sizeof sCache);
@@ -639,9 +650,40 @@ static unsigned TextureFor(uint32_t param, uint32_t paletteBase) {
         e->checkedFrame = sFrame;
         return e->name;
     }
+    if (e->key == key) {
+        // Contents it had before and still uploaded, or else the oldest kept goes and its texture takes the new ones
+        int i = 0;
+        while (i < e->versions && e->versionHash[i] != hash) {
+            i++;
+        }
+        const bool kept = i < e->versions;
+        unsigned name;
+        if (kept) {
+            name = e->versionName[i];
+        } else if (e->versions < VERSIONS) {
+            i = e->versions++;
+            gl_GenTextures(1, &name);
+        } else {
+            i = VERSIONS - 1;
+            name = e->versionName[i];
+        }
+        memmove(&e->versionHash[1], &e->versionHash[0], sizeof e->versionHash[0] * (size_t)i);
+        memmove(&e->versionName[1], &e->versionName[0], sizeof e->versionName[0] * (size_t)i);
+        e->versionHash[0] = e->hash;
+        e->versionName[0] = e->name;
+        e->name = name;
+        if (kept) {
+            e->hash = hash;
+            e->texels = texels;
+            memcpy(e->stamp, stamp, sizeof stamp);
+            e->checkedFrame = sFrame;
+            return name;
+        }
+    }
     if (e->key == 0) {
         if (sCacheUsed >= CACHE_SIZE * 3 / 4) {
             FlushCache();
+            g_dos_gl_cache_flushes++;
             return TextureFor(param, paletteBase);
         }
         e->key = key;
@@ -662,6 +704,7 @@ static unsigned TextureFor(uint32_t param, uint32_t paletteBase) {
     gl_TexParameteri(K_TEXTURE_2D, K_TEXTURE_WRAP_T, Wrap(param & 0x20000, param & 0x80000));
     gl_TexImage2D(K_TEXTURE_2D, 0, K_RGBA, t.width, t.height, 0, K_RGBA, K_UNSIGNED_BYTE, sDecoded);
     g_dos_gl_stats[3]++;
+    g_dos_gl_uploaded_texels += (unsigned long long)(t.width * t.height);
     return e->name;
 }
 

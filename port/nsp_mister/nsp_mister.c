@@ -87,7 +87,10 @@ static double sWaited;  // seconds the game's thread waited for the drawing
 static unsigned int sLateFrames; // swaps that came more than a refresh and a half after the one before
 
 // DOS_FRAME_LOG=<file>: a line a frame, to find the slow ones: when its swap was done, the CPU time of the game's
-// thread since the frame before, its wait for the drawing, then the drawing's time and CPU time, and the swap's
+// thread since the frame before, its wait for the drawing, then the drawing's time and CPU time, and the swap's; then
+// what the drawing did: its 2D and 3D times, the 3D's polygons, draws, texture uploads and their texels (thousands), the
+// texture cache emptied, the stencil pass, and the 2D's tiles and sprites decoded
+extern unsigned long long g_dos_gl_stats[4], g_dos_gl_stencil_frames, g_dos_gl_uploaded_texels, g_dos_gl_cache_flushes;
 static struct {
     FILE *file;
     unsigned int frame;
@@ -234,6 +237,11 @@ static bool sThread, sDrawing; // sDrawing: the game's thread alone reads and wr
 static void DrawAndSwap(void) {
     static double lastSwap;
     const double begun = Wall(), cpu = sLog.file != NULL ? ThreadCpu() : 0;
+    const DosGpuTimes times = g_dos_gpu_times;
+    const G2glStats stats2d = g_g2gl_stats;
+    unsigned long long stats3d[8];
+    memcpy(stats3d, g_dos_gl_stats, sizeof g_dos_gl_stats);
+    stats3d[4] = g_dos_gl_stencil_frames, stats3d[5] = g_dos_gl_uploaded_texels, stats3d[6] = g_dos_gl_cache_flushes;
     dos_gpu_frame_run();
     const double t0 = Wall();
     if (!FakeGpu()) {
@@ -246,8 +254,14 @@ static void DrawAndSwap(void) {
     sLateFrames += lastSwap != 0 && done - lastSwap > 0.025;
     lastSwap = done;
     if (sLog.file != NULL) {
-        fprintf(sLog.file, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f\n", sLog.frame, done * 1e3, sLog.game * 1e3,
-                sLog.waited * 1e3, (t0 - begun) * 1e3, (ThreadCpu() - cpu) * 1e3, (done - t0) * 1e3);
+        fprintf(sLog.file, "%u,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%llu,%llu,%llu,%.1f,%llu,%llu,%llu,%llu\n", sLog.frame,
+                done * 1e3, sLog.game * 1e3, sLog.waited * 1e3, (t0 - begun) * 1e3, (ThreadCpu() - cpu) * 1e3,
+                (done - t0) * 1e3, (g_dos_gpu_times.draw2d - times.draw2d) * 1e3,
+                (g_dos_gpu_times.draw3d - times.draw3d) * 1e3, g_dos_gl_stats[2] - stats3d[2],
+                g_dos_gl_stats[1] - stats3d[1], g_dos_gl_stats[3] - stats3d[3],
+                (double)(g_dos_gl_uploaded_texels - stats3d[5]) / 1000, g_dos_gl_cache_flushes - stats3d[6],
+                g_dos_gl_stencil_frames - stats3d[4], g_g2gl_stats.tileDecodes - stats2d.tileDecodes,
+                g_g2gl_stats.spriteDecodes - stats2d.spriteDecodes);
         if (sLog.frame % 600 == 0) {
             fflush(sLog.file);
         }
@@ -263,7 +277,8 @@ static void LogFrame(void) {
         const char *file = getenv("DOS_FRAME_LOG");
         if (file != NULL && (sLog.file = fopen(file, "w")) != NULL) {
             setvbuf(sLog.file, NULL, _IOFBF, 1 << 16);
-            fprintf(sLog.file, "frame,swapped_ms,game_cpu_ms,waited_ms,draw_ms,draw_cpu_ms,swap_ms\n");
+            fprintf(sLog.file, "frame,swapped_ms,game_cpu_ms,waited_ms,draw_ms,draw_cpu_ms,swap_ms,draw2d_ms,draw3d_ms,polygons,"
+                                "draws3d,uploads,texels_k,cache_flushes,stencil,tiles,sprites\n");
         }
     }
     if (sLog.file != NULL) {
