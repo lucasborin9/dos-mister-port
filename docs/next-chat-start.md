@@ -1,4 +1,4 @@
-# Starting a new chat: where the DoS MiSTer port stands (2026-12-22, evening)
+# Starting a new chat: where the DoS MiSTer port stands (2026-12-23)
 
 Paste this into the new chat: "Read docs/next-chat-start.md, then docs/native-port-plan.md, and go on from there."
 
@@ -17,33 +17,39 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
   asks, and each request covers only that push.
 - Look at anything before deleting or overwriting it.
 - For a MiSTer test, give exact PowerShell `scp`/`ssh` commands (MiSTer at <mister-ip>) and how long the run takes.
-  Keep reports concise.
+  The user runs them from the project folder: no destination on fetches. Keep reports concise.
 - The Metrowerks compiler isn't available; don't fetch it.
 
 ## State now
 
-- **Everything is committed.** Up to the commit after the texture versions (2026-12-22). Pushed up to `814f629`; the commits
-  after it are local.
-- **The user's package**, `dist/dos-native`, holds the texture versions (2026-12-22). Install by copying the folder to
-  `/media/fat/dos-native/` and run `sh /media/fat/dos-native/run_dos.sh 1200` (20 minutes). The script also has
-  `measure` and `replay dos-<time>` modes, and every run brings back `.log`, `.inputs`, `.sav` and `.frames`.
-- **Screen hotkeys** (2026-12-22): L3 second screen on/off, R3 swap, L2/R2 held peek at the other screen. Select,
-  L and R are the game's alone.
-- **What works:** boot to the end of play tested so far (up to the second boss), sound, saves, the menus and HUD,
-  integer scaling, the CRT output, and the controller. 59.9 fps on average over 70,800 frames in the last run
-  (`dos-20261221-162328`).
-- **Fixed in the last session:**
-  - The Wizardry Lab slimes were invisible. Overlay code had its 3D port addresses redirected too early, when the
-    instruction cache was invalidated before the overlay was read. It is now done at `FS_StartOverlay`'s flush, for
-    ranges that are exactly an overlay in the ROM's table (`dos_is_overlay` in `port/dos_module/dos_boot.c`,
-    `dos_dc_flush_range` in `port/dos_module/dos_bios.c`).
-  - Five other overlay drawing functions had the same fault (one in ov0 near `0x021c5ed0`, four in ov1 near
-    `0x02291c34`, `0x022942c4`, `0x022974f8`, `0x02298118`). What they draw hasn't been seen yet.
-  - Earlier in the session: the drawing thread runs at Pinedra's priority (nice -10), only the texture memory a frame
-    uses is copied, unchanged textures aren't hashed again, the driver's queues are fixed at 1 and 1, and the screen
-    sets the game's pace.
+- **Everything is committed and pushed** up to the README commit (2026-12-23), except the R5 setup script, which is
+  in progress and uncommitted: `mister/native/settings.sh` (reads `settings.txt` for `run_dos.sh` and the coming
+  `play.sh`) and `run_dos.sh` changed to source it. The package script doesn't copy `settings.sh` yet, so package
+  only with `run_dos.sh` as committed (`git stash` or set the change aside) until R5 is done.
+- **The user's package**, `dist/dos-native`, holds everything up to the ice blocks. Install by copying the folder to
+  `/media/fat/dos-native/` and run `sh /media/fat/dos-native/run_dos.sh 1200`. `README.md` lists the commands,
+  controls and settings.
+- **Confirmed by the user on the MiSTer (2026-12-23):** the screen hotkeys, the five borders with the right stick
+  (left/right border, up/down full screen or integer; the right stick has to be mapped as Stick 2 in the MiSTer main
+  menu's Define joystick buttons), the opening video's sound, and the ice blocks.
+- **Done 2026-12-23:**
+  - R1 and R2 (the patched functions and the emulated hardware against SDK 2.0 and the DS), R4 (all 410 rooms, the
+    menus and the title modes through `DOS_TEST_ROOM`/`DOS_UNLOCK_ALL`), fog on the GPU path.
+  - Display: `DOS_SCALE=int|fill|border`, borders from `borders/` drawn over the game, the choice remembered in
+    `config/dos-border.txt`.
+  - Opening video: its channels 12 dB lower (the game sets them at full volume) and a stream's alarms two periods
+    early (`AlarmLead` in the host's `sdk/nitro/arm7/snd.c`): DoS fills the block the channel is starting, so late
+    alarms played old samples, a crackle.
+  - Ice blocks: with Balore's soul every damaging hitbox of the player's side breaks them (`port/nsp_mister/ice_blocks.c`,
+    `DOS_ICE_ANY_ATTACK=0` to turn off).
 
 ## What to fix next, in order
+
+**Next: R5's setup script** (plan, R5): `play.sh` (the ROM check, `settings.sh`, logs kept for bug reports, exit
+status passed on so 75 means another core was loaded), `launcher.txt` and the Pinedra SDK's `standalone/launcher.sh`
+in the package, and `dos_setup.sh` for `/media/fat/Scripts` (find and check the ROM by SHA-1
+47530ff87e608f88105a314fdf36dc385f8dec94, add the boot line and the MGL shortcut as the SDK's `setup.sh` does, then a
+settings menu writing `settings.txt`; running it again changes the settings; `--off` undoes it).
 
 **How the user wants to work (2026-12-22):** the frame drops are solved; go on with the port, and fix issues as they
 show up when playing, not in rounds of small refinements. The user's play reports and run logs are the queue. Items 1–4
@@ -88,6 +94,10 @@ in the snowy forest"). Confirmed on the MiSTer: replay `dos-20261222-214300` has
     from about `0x020D2730`, with the update function at +0, the draw function at +4, and the screen position at
     +0x20/+0x24.
   - The slime is enemy 15.
+  - Game objects: 672 bytes each from `*0x0208AC20 + 0x9C10`; byte 0xA4 is the side (1 Soma, 2 and 3 his weapon,
+    4 and 5 souls' attacks, 7 enemies). An object's hitboxes are entry N of the table at `0x0210AF18` (20 bytes, two
+    of 10: type, then x1 y1 x2 y2), N its place among the objects; type bit 0 deals damage. `0x021D5210` (overlay 0)
+    breaks the blocks in a rectangle of tiles. Balore's soul is bit 0 of the halfword at `*0x0208AC20 + 0x36C3E`.
   - Overlay code runs in place at its DS addresses, so RAM dumps disassemble with
     `arm-linux-gnueabihf-objdump -b binary --adjust-vma=0x02000000`.
 - **MiSTer facts:**
@@ -106,5 +116,7 @@ In the container:
 - `/tmp/{r-*,ab-*,em-*}`
 
 In WSL:
+- `~/dos-mister/src/ice/` (game code extracted from the ROM, and hitbox dumps), `~/dos-mister/{au,au2,ch12,ch12b}.raw`,
+  `~/dos-mister/{*.keep,*.keep2,ring.txt,tempsnd.txt}`, `/src/frames/{au,icen,icef}.dosf`
 - `~/dos-mister/blink/`, `~/dos-mister/{gf,gfh,gfv,gfo,gpuframe-head,gpuframe-old,gpuframe-new}`
 - `~/dos-mister/pmodel/cap*`, which hold the captured texture memory

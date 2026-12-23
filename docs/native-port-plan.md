@@ -563,6 +563,24 @@ and the old labels stayed. `host/vram.c` now maps every bank at each mirror with
 backgrounds every 512 KiB, its sprites every 256 KiB, engine B's every 128 KiB). Found by write-protecting sprite VRAM
 for a few frames and logging the faulting instruction.
 
+**Opening video too loud and crackling** (user's report, 2026-12-23). The video plays through a NitroSystem stream on
+channels 12 and 13: PCM16, a 1,024-sample ring of four 256-sample blocks, an SND alarm every block (0x1000 ticks,
+7.82 ms). The game sets the channels at volume 127, no data shift: full scale, about 6 times the music. NitroSDK-PC's
+ARM7 now plays channels the ARM9 sets up itself 12 dB lower (data shift 2 where the game asks for none). The crackle:
+on each alarm DoS fills the block the channel is just starting (the DS's alarm and copy take microseconds), but alarms
+went off on the driver's 5.2 ms tick and the game took them later still, so each block began with samples four blocks
+old (on the PC the median jump at a block's start was 7 times a mid-block one). A periodic alarm now goes off two
+periods early (`AlarmLead`): the block it fills was last played three blocks before. Block starts are now as smooth as
+mid-block (2 big jumps in 3,051 against 655). Confirmed on the MiSTer.
+
+**Ice blocks broken by every attack** (user's request, 2026-12-23). The touch patch makes the weapon's attack object
+run, each frame, the routine that breaks the blocks in a rectangle of tiles (0x021D5210) over its hitboxes, when Balore's
+soul is held (bit 0 at game + 0x36C3E) or the byte at 0x020F740E is set. `port/nsp_mister/ice_blocks.c` does the same
+once a frame for every damaging hitbox (type bit 0, table at 0x0210AF18) of an object of the player's side (byte 0xA4
+1 to 6; objects 672 bytes from game + 0x9C10): soul attacks, familiars and the slide. With the condition forced in a
+replay, a non-weapon attack broke an ice wall; without Balore the 58,000-frame replay is the same. Confirmed on the
+MiSTer.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
