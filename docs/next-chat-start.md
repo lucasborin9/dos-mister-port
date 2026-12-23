@@ -55,8 +55,10 @@ in the snowy forest"). Confirmed on the MiSTer: replay `dos-20261222-214300` has
 
 1. **Fog is drawn by the GPU path since 2026-12-23** (per vertex; plan, R4). Only the Abyss rooms 17 and 18 stay too
    bright: a translucent layer over the fogged far wall would need a fog pass after the polygons.
-2. **Translucent 3D over the 2D background comes out a little too strong.** This shows on Soma's trails and the
-   tornado enemy.
+2. **Translucent 3D over the 2D background comes out a little too strong** (Soma's trails): the GPU path blends each
+   translucent polygon onto the 2D picture, where the DS blends them within the 3D layer first (keeping the larger
+   alpha) and that once over the 2D. The fix would be the 3D drawn to a texture of its own first. Barely visible: the
+   user decided 2026-12-23 to leave it, off the known issues, unless a player reports it.
 3. **The blinking map marker on the top screen** differs slightly in brightness.
 4. **The other five overlay drawing functions** (listed under "State now"): find what draws through them, and check it
    looks right.

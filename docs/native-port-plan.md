@@ -516,7 +516,6 @@ fogs both by the far wall's depth, after the polygons, which a vertex can't know
 ### Known issues (for the release notes)
 
 - **Fog is only partly drawn in the Abyss** (rooms 17 and 18): the far wall's lower part is brighter than on a DS.
-- **Translucent 3D over the 2D background is a little too strong** (Soma's trails, the tornado enemy).
 - **The blinking marker on the map** is slightly brighter or darker than on a DS.
 - **Wireless works as a DS with nobody nearby:** Soul Trade and VS Mode open and back out, but there's no one to
   connect to.
