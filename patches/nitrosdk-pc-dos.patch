@@ -1758,7 +1758,7 @@ index 0ffe018..55292d4 100644
          return -1;
      }
 diff --git a/host/vram.c b/host/vram.c
-index 8866b3a..2065082 100644
+index 8866b3a..1950142 100644
 --- a/host/vram.c
 +++ b/host/vram.c
 @@ -48,6 +48,8 @@ static uint8_t *sLinear;
@@ -1770,10 +1770,54 @@ index 8866b3a..2065082 100644
  
  static uint8_t Cnt(PcVramBank bank) {
      return REG_VRAMCNT[sBanks[bank].cntIndex];
-@@ -97,7 +99,61 @@ static uint32_t CpuAddress(PcVramBank bank, uint8_t cnt) {
+@@ -97,7 +99,101 @@ static uint32_t CpuAddress(PcVramBank bank, uint8_t cnt) {
      }
  }
  
++// dos-mister: each 2D engine's part of VRAM repeats through its window: engine A's backgrounds (512 KiB) to 0x06200000,
++// its sprites (256 KiB) to 0x06600000, engine B's backgrounds and sprites (128 KiB each) to 0x06400000 and 0x06800000.
++// DoS's text canvases reach a sprite tile left of their start through a 16-bit x that wrapped, so 256 KiB further on.
++// The span of the part an address lies in, or 0 outside them (the LCDC banks)
++static uint32_t MirrorSpan(uint32_t address, uint32_t *window) {
++    if (address < 0x06200000) {
++        *window = 0x06200000;
++        return 0x80000;
++    }
++    if (address < 0x06400000) {
++        *window = 0x06400000;
++        return 0x20000;
++    }
++    if (address < 0x06600000) {
++        *window = 0x06600000;
++        return 0x40000;
++    }
++    if (address < 0x06800000) {
++        *window = 0x06800000;
++        return 0x20000;
++    }
++    return 0;
++}
++
++// Maps a bank where the CPU sees it and at each of its mirrors, or gives those places back to memory of their own
++static bool MapBank(int bank, uint32_t address, bool map) {
++    uint32_t window = 0;
++    const uint32_t span = MirrorSpan(address, &window);
++    const uint32_t start = window - 0x200000;
++    const uint32_t first = span != 0 ? start + (address - start) % span : address;
++    const uint32_t end = span != 0 ? window : address + 1;
++
++    for (uint32_t at = first; at < end; at += span != 0 ? span : 1) {
++        void *done = map ? mmap((void *)(uintptr_t)at, sBanks[bank].size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
++                                sFile, sBanks[bank].offset)
++                         : mmap((void *)(uintptr_t)at, sBanks[bank].size, PROT_READ | PROT_WRITE,
++                                MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
++        if (done == MAP_FAILED) {
++            return false;
++        }
++    }
++    return true;
++}
++
 +// dos-mister: the banks whose control bytes changed alone, as DoS moves one of them away and back every frame, and each
 +// mapping made anew costs the MiSTer's CPU tens of microseconds. False when the whole has to be mapped: VRAM closed, or
 +// banks lying over one another
@@ -1798,16 +1842,12 @@ index 8866b3a..2065082 100644
 +        }
 +    }
 +    for (int bank = 0; bank < PC_VRAM_BANK_COUNT; bank++) {
-+        if (was[bank] != now[bank] && was[bank] != 0 &&
-+            mmap((void *)(uintptr_t)was[bank], sBanks[bank].size, PROT_READ | PROT_WRITE,
-+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) {
++        if (was[bank] != now[bank] && was[bank] != 0 && !MapBank(bank, was[bank], false)) {
 +            return false;
 +        }
 +    }
 +    for (int bank = 0; bank < PC_VRAM_BANK_COUNT; bank++) {
-+        if (was[bank] != now[bank] && now[bank] != 0 &&
-+            mmap((void *)(uintptr_t)now[bank], sBanks[bank].size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, sFile,
-+                 sBanks[bank].offset) == MAP_FAILED) {
++        if (was[bank] != now[bank] && now[bank] != 0 && !MapBank(bank, now[bank], true)) {
 +            return false;
 +        }
 +        sMappedRegs[sBanks[bank].cntIndex] = Cnt(bank);
@@ -1832,7 +1872,17 @@ index 8866b3a..2065082 100644
      // Where no bank is, the CPU sees memory of its own, which reads 0 until written
      if (mmap((void *)VRAM_ADDRESS, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1,
               0) == MAP_FAILED) {
-@@ -138,6 +194,7 @@ bool pc_vram_reset(void) {
+@@ -107,8 +203,7 @@ static bool Remap(void) {
+         uint8_t cnt = Cnt(bank);
+         uint32_t address = CpuAddress(bank, cnt);
+         sMappedRegs[sBanks[bank].cntIndex] = cnt;
+-        if (address != 0 && mmap((void *)(uintptr_t)address, sBanks[bank].size, PROT_READ | PROT_WRITE,
+-                                 MAP_SHARED | MAP_FIXED, sFile, sBanks[bank].offset) == MAP_FAILED) {
++        if (address != 0 && !MapBank(bank, address, true)) {
+             return false;
+         }
+     }
+@@ -138,6 +233,7 @@ bool pc_vram_reset(void) {
  void pc_vram_register_access(uintptr_t addr) {
      if (addr >= VRAMCNT_FIRST && addr <= VRAMCNT_LAST) {
          sPending = true;

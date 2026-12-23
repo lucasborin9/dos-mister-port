@@ -468,6 +468,15 @@ register accesses. A screen that needs a missing feature still falls back to sof
     stack, over its saved return address: a jump to 0 as it returned. `dos_wm_read_status` copies 0x7B8 bytes.
 - Now both modes search, B goes back to the save screen and the menus, and the game then starts from the title.
 
+**Library list with leftover words** (user's report, 2026-12-22). Bits of the Equip page's labels (HA, BO, ACCES…)
+stood at the right of the Library's topic list. Each list row is a 160-pixel text strip of five sprites; pixels past
+x=128 go 256 pixels left, to sprite tile columns 0–3 (the canvas context's offset, 0xFF00). The game's clear and text
+code (0x02009084 and the like) keeps x in 16 bits, so that offset becomes +65,280 pixels: 0x06440000, which on a DS
+mirrors sprite VRAM at 0x06400000. NitroSDK-PC mapped each VRAM bank once, so those writes went to memory of their own
+and the old labels stayed. `host/vram.c` now maps every bank at each mirror within its 2D engine's window (engine A
+backgrounds every 512 KiB, its sprites every 256 KiB, engine B's every 128 KiB). Found by write-protecting sprite VRAM
+for a few frames and logging the faulting instruction.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
