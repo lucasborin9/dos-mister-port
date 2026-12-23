@@ -25,12 +25,16 @@ mkdir -p "$SRC/packaged"; cp "$SRC/nsp-armhf" "$SRC/dos_module.so" "$SRC/package
 docker exec "$NAME" clang-20 $TARGET -O2 -shared -fPIC -fuse-ld=lld-20 -o /port/dist/dos-native/lib/libpcprof.so \
   /port/tools/pcprof.c
 cp "$PORT/patches/dos_no_required_touch_screen_v1.1.ips" "$OUT/"
-sed 's/\r$//' "$PORT/mister/native/run_dos.sh" > "$OUT/run_dos.sh"
+for f in run_dos.sh play.sh settings.sh launcher.txt; do sed 's/\r$//' "$PORT/mister/native/$f" > "$OUT/$f"; done
+# The setup for MiSTer's Scripts menu goes to /media/fat/Scripts, beside dos-native
+mkdir -p "$PORT/dist/Scripts"; sed 's/\r$//' "$PORT/mister/native/dos_setup.sh" > "$PORT/dist/Scripts/dos_setup.sh"
 rm -rf "$OUT/borders" "$OUT/border.png"; mkdir -p "$OUT/borders"; cp "$PORT/mister/native/borders/"*.png "$OUT/borders/"
 # Pinedra's driver (LGPL) and core (GPL) from the SDK release, as its ports ship them: never in the repository
 PND="${PINEDRA_SDK:-$SRC/pinedra/sdk/pinedra-sdk-0.5.83}"
 cp "$PND/lib/libGL.so.1" "$PND/lib/segv_report.so" "$OUT/lib/"
 cp "$PND/core/Pinedra SDK.rbf" "$OUT/core/PinedraSDK.rbf"
 cp -L "$SRC/armhf-prefix/lib/libSDL3.so.0" "$OUT/lib/"
-chmod +x "$OUT/nitrosdk-pc" "$OUT/run_dos.sh"
+# The SDK's launcher, which starts play.sh when MiSTer loads the core under the game's name (launcher.txt)
+sed 's/\r$//' "$PND/standalone/launcher.sh" > "$OUT/launcher.sh"
+chmod +x "$OUT/nitrosdk-pc" "$OUT/run_dos.sh" "$OUT/play.sh" "$OUT/launcher.sh" "$PORT/dist/Scripts/dos_setup.sh"
 du -sh "$OUT"; ls -la "$OUT"

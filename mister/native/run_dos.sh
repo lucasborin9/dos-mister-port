@@ -4,7 +4,7 @@
 #   sh /media/fat/dos-native/run_dos.sh measure  plays by itself to the first fight (~3.5 min) and notes where the time goes
 #                                                 from the first street on; leave the controller alone. It starts
 #                                                 without a save and never touches yours
-#   sh /media/fat/dos-native/run_dos.sh replay dos-<time> [from] [to]  plays a run of yours again from its .inputs and
+#   sh /media/fat/dos-native/run_dos.sh replay dos-<time> [from] [to]  plays a run of yours (here or in logs/) again from its .inputs and
 #                                                 .sav up to frame <to> (default 15000, ~5 min; 60 frames a second) and
 #                                                 notes where the time goes from frame <from> on (default 6500); same rules
 # Needs your own ROM (USA) in this folder as "Castlevania - Dawn of Sorrow (USA).nds". It is read, never changed; your
@@ -16,8 +16,8 @@
 # DOS_SCREENS=pip|stacked|side|top|bottom picks the layout, DOS_SCALE=fill fills the screen (2.5x, uneven pixels) and
 # DOS_SCALE=border starts with the first border (borders/ here, 640 x 480 each, or DOS_BORDER=<file or folder>), PND_240P=1
 # gives a 15 kHz CRT 240 lines without interlace. DOS_GPU=0 draws on the CPU.
-# settings.txt here, lines of NAME=value, sets any of DOS_SCREENS, DOS_SCALE, DOS_BORDER, DOS_PIP_CORNER, DOS_PIP_MAIN,
-# DOS_PIP_SIZE and PND_240P for every start; what is set when this script starts goes first.
+# settings.txt here (settings.sh says what it may hold) is read as play.sh reads it; what is set when this script
+# starts goes first. For playing, MiSTer's menu has the game's shortcut (dos_setup.sh): this script is for tests.
 # Your buttons are written next to the log (.inputs), with the save as it was at the start (.sav): the same run can
 # then be played again on the PC to find a fault
 # Every frame's times go to a .frames file, for tools/frame_times.py. PND_FRAMES_AHEAD and PND_CORE_AHEAD (1 here) are
@@ -29,15 +29,7 @@ SECS="${1:-180}"
 ROM="$HERE/Castlevania - Dawn of Sorrow (USA).nds"
 [ -f "$ROM" ] || { echo "Put your ROM here first: $ROM"; exit 1; }
 
-if [ -f "$HERE/settings.txt" ]; then
-  while IFS='=' read -r KEY VALUE; do
-    VALUE="$(echo "$VALUE" | tr -d '\r')"
-    case "$KEY" in
-      DOS_SCREENS|DOS_SCALE|DOS_BORDER|DOS_PIP_CORNER|DOS_PIP_MAIN|DOS_PIP_SIZE|PND_240P)
-        eval "[ -n \"\${$KEY+x}\" ]" || export "$KEY=$VALUE" ;;
-    esac
-  done < "$HERE/settings.txt"
-fi
+. "$HERE/settings.sh"
 
 # One run at a time: two would share the GPU and the sound, and the first to end would load the menu over the other
 LOCK=/tmp/dos-native.lock
@@ -127,7 +119,9 @@ if [ "$SECS" = measure ]; then
 elif [ "$SECS" = replay ]; then
   RUN="$HERE/$(basename "${2:-none}")"
   RUN="${RUN%.inputs}"
-  [ -f "$RUN.inputs" ] || { echo "No such run: $RUN.inputs"; exit 1; }
+  # A run started from MiSTer's menu (play.sh) is in logs/
+  [ -f "$RUN.inputs" ] || RUN="$HERE/logs/$(basename "$RUN")"
+  [ -f "$RUN.inputs" ] || { echo "No such run: $(basename "$RUN").inputs, here or in logs/"; exit 1; }
   CLOCK="$(sed -n 's/^clock //p' "$RUN.log" | head -n 1)"
   echo "replay of $RUN, clock $CLOCK" >> "$LOG"
   ln -s "$ROM" "$WORK/measure.nds"

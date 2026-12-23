@@ -7,36 +7,46 @@ and the Pinedra GPU core draws both screens. It plays at 60 fps on HDMI and on a
 You need your own USA ROM dump (game code `ACVE`). No game data is included, and nothing derived from the ROM is
 ever committed.
 
-**Status (2026-12-23):** the whole game is playable; the remaining work is fixing what players find. A setup script
-for MiSTer's menu is in progress. Until then, the game is started over ssh as shown below.
+**Status (2026-12-23):** the whole game is playable; the remaining work is fixing what players find.
 
 ## Installing and playing
 
-1. Build the package (`dist/dos-native`, see `tools/wsl/README.md`) and copy it to the MiSTer:
+1. Build the package (see `tools/wsl/README.md`). It makes `dist/dos-native` and `dist/Scripts/dos_setup.sh`.
+   Copy both to the MiSTer's SD card:
    ```
    scp -r dist/dos-native root@<mister-ip>:/media/fat/
+   scp dist/Scripts/dos_setup.sh root@<mister-ip>:/media/fat/Scripts/
    ```
-2. Put your ROM in `/media/fat/dos-native/` as `Castlevania - Dawn of Sorrow (USA).nds`. It is read, never changed.
-3. Start it:
-   ```
-   ssh root@<mister-ip> "sh /media/fat/dos-native/run_dos.sh 1200"
-   ```
-   The number is how long the run lasts, in seconds (default 180). Your save is the `.sav` file next to the ROM.
+2. Put your ROM in `/media/fat/dos-native/` or `/media/fat/games/NDS/`, under any name.
+3. In MiSTer's menu, open **Scripts** and run **dos_setup**. It:
+   - finds your ROM, checks that it's the USA release (by its SHA-1), and copies it into `dos-native` under the name
+     the game uses;
+   - puts **CV Dawn of Sorrow** in the menu, under *Other*, and starts the launcher that plays it (now and at every
+     boot);
+   - asks for the settings: the display (integer, full picture or integer with a border), the two screens' layout,
+     the small screen's corner, and 240 lines for a 15 kHz CRT.
+4. Start **Other > CV Dawn of Sorrow**. The first time, map the controller for it (A to R3). To use the right stick,
+   also map **Stick 2** in the MiSTer main menu's *Define joystick buttons*: the core's own mapping screen doesn't
+   ask for sticks. Load another core from the OSD to quit; your save is the `.sav` file next to the ROM.
 
-In the MiSTer menu, map the controller for the core, buttons A to R3. To use the right stick, also map **Stick 2** in
-the MiSTer main menu's *Define joystick buttons*: the core's own mapping screen doesn't ask for sticks.
+Run **dos_setup** again to change the settings; they apply from the next start. `dos_setup.sh --off` (over ssh) takes
+the game out of the menu and the launcher out of the boot.
 
-### Other ways to run
+Each game started from the menu leaves its log, its buttons (`.inputs`) and the save as it was at the start (`.sav`)
+in `dos-native/logs/` (the last ten runs). Those three files replay the run exactly on a PC, so they make a complete
+bug report.
+
+### Over ssh, for testing
+
+`run_dos.sh` loads the core itself and plays without the menu, for a set time:
 
 | Command | What it does |
 | --- | --- |
-| `run_dos.sh [seconds]` | Plays (default 180 seconds). |
+| `sh /media/fat/dos-native/run_dos.sh [seconds]` | Plays (default 180 seconds). |
 | `run_dos.sh measure` | Plays by itself from a new game to the first fight (about 3.5 minutes) and measures where the time goes. Leave the controller alone; your save isn't touched. |
-| `run_dos.sh replay dos-<time> [from] [to]` | Plays one of your runs again from its `.inputs` and `.sav`, up to frame `to` (default 15000), and measures from frame `from` on (default 6500). |
+| `run_dos.sh replay dos-<time> [from] [to]` | Plays one of your runs again (next to the script or in `logs/`) from its `.inputs` and `.sav`, up to frame `to` (default 15000), and measures from frame `from` on (default 6500). |
 
-Each run writes `dos-<time>.log`, `.inputs` (your buttons), `.sav` (the save as it was at the start) and `.frames`
-(frame times) next to the script. These files are enough to replay the run exactly on a PC, so they make a complete
-bug report.
+These runs write `dos-<time>.log`, `.inputs`, `.sav` and `.frames` (frame times) next to the script.
 
 ## Controls
 
@@ -56,9 +66,9 @@ right stick back to the game.
 
 ## Settings
 
-Put lines of `NAME=value` in `/media/fat/dos-native/settings.txt` to apply them at every start, or set them before the
-command, for example `DOS_SCALE=border sh /media/fat/dos-native/run_dos.sh 1200`. A value set on the command line
-wins over the file.
+`dos_setup` writes these to `/media/fat/dos-native/settings.txt`, lines of `NAME=value`, which can also be edited by
+hand. For `run_dos.sh` a value can be set before the command, for example
+`DOS_SCALE=border sh /media/fat/dos-native/run_dos.sh 1200`; it wins over the file.
 
 | Setting | Values |
 | --- | --- |
@@ -113,7 +123,8 @@ logo, sky, characters on both sides, and a DS Lite.
 - `port/`: our native code: the Pinedra 2D and 3D renderers (`gl2d`, `gl3d`), the MiSTer presenter, sound and input
   (`mister`), and the host-side hooks (`nsp_mister`).
 - `patches/`: the touch-removal IPS (always on) and our patches to NitroSDK-PC and `ndsrecomp`.
-- `mister/native/`: the start script and the borders.
+- `mister/native/`: the setup script, the start scripts (`play.sh` from the menu, `run_dos.sh` for tests) and the
+  borders.
 - `decomp/config/`: the dsd decompilation config (addresses and names only).
 - `scripts/`, `tools/`: WSL/Docker build scripts, packaging, profiling and test tools.
 

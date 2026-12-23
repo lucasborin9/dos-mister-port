@@ -22,10 +22,8 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 
 ## State now
 
-- **Everything is committed and pushed** up to the README commit (2026-12-23), except the R5 setup script, which is
-  in progress and uncommitted: `mister/native/settings.sh` (reads `settings.txt` for `run_dos.sh` and the coming
-  `play.sh`) and `run_dos.sh` changed to source it. The package script doesn't copy `settings.sh` yet, so package
-  only with `run_dos.sh` as committed (`git stash` or set the change aside) until R5 is done.
+- **Everything is committed.** Pushed up to the docs commit of 2026-12-23; the setup script's commit after it is
+  local.
 - **The user's package**, `dist/dos-native`, holds everything up to the ice blocks. Install by copying the folder to
   `/media/fat/dos-native/` and run `sh /media/fat/dos-native/run_dos.sh 1200`. `README.md` lists the commands,
   controls and settings.
@@ -45,11 +43,9 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 
 ## What to fix next, in order
 
-**Next: R5's setup script** (plan, R5): `play.sh` (the ROM check, `settings.sh`, logs kept for bug reports, exit
-status passed on so 75 means another core was loaded), `launcher.txt` and the Pinedra SDK's `standalone/launcher.sh`
-in the package, and `dos_setup.sh` for `/media/fat/Scripts` (find and check the ROM by SHA-1
-47530ff87e608f88105a314fdf36dc385f8dec94, add the boot line and the MGL shortcut as the SDK's `setup.sh` does, then a
-settings menu writing `settings.txt`; running it again changes the settings; `--off` undoes it).
+**R5's setup script is built (2026-12-23)** (plan, R5): `dos_setup.sh`, `play.sh`, `launcher.txt` and the SDK's
+`launcher.sh`, tested in the container. Next: the user's test on the MiSTer (the menu shortcut, the launcher, the
+Scripts console's input), then fix what it shows.
 
 **How the user wants to work (2026-12-22):** the frame drops are solved; go on with the port, and fix issues as they
 show up when playing, not in rounds of small refinements. The user's play reports and run logs are the queue. Items 1–4
