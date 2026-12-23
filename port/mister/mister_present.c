@@ -21,8 +21,10 @@
 //                               over the big screen and under the small one, by their alpha: where the game shows
 //                               (x 64 to 575, y 48 to 431 for one screen) transparent, and their edges there may round
 //                               it. A folder's, up to 8, in the order of their names. The right stick pushed right
-//                               shows the next one, left the one before, with none (the scale DOS_SCALE says, int for
-//                               border) after the last and before the first; the choice is kept in dos-border.txt under XDG_CONFIG_HOME, over DOS_SCALE, until the file
+//                               shows the next one, left the one before, with none (whole scale or fill, as last
+//                               chosen) after the last and before the first; pushed up or down, fill or the whole
+//                               scale without a border, the one it isn't. The choice is kept in dos-border.txt under
+//                               XDG_CONFIG_HOME (a border's file name, int or fill), over DOS_SCALE, until the file
 //                               goes
 //   DOS_VSYNC=0|1               swaps wait for the screen (default 1)
 //   DOS_MISTER_3D=0             keeps the 3D layer in software
@@ -124,7 +126,7 @@ static unsigned sBorderTex[MAX_BORDERS];
 static char sBorderName[MAX_BORDERS][64];
 static int sBorders;     // loaded
 static int sBorder = -1; // shown, or -1 none
-static bool sScaleInt;   // DOS_SCALE's own, for no border
+static bool sFill;       // without a border: filling the window, else the whole scale
 static unsigned sTex[T_COUNT];
 static uint32_t sPad[TEX * TEX];
 static DosMisterSplit sSplit[2];
@@ -232,19 +234,22 @@ static void BorderFile(char *out, size_t size) {
     snprintf(out, size, "%s/dos-border.txt", Env("XDG_CONFIG_HOME", "."));
 }
 
-static void ShowBorder(int index, bool keep) {
-    sBorder = index;
-    sIntScale = sBorder >= 0 || sScaleInt;
+// A border (its index), or none (-1) with the window filled or the whole scale
+static void ShowStyle(int border, bool fill, bool keep) {
+    sBorder = border;
+    sFill = fill;
+    sIntScale = sBorder >= 0 || !sFill;
+    const char *name = sBorder >= 0 ? sBorderName[sBorder] : sFill ? "fill" : "int";
     if (keep) {
         char file[512];
         BorderFile(file, sizeof file);
         FILE *f = fopen(file, "w");
         if (f != NULL) {
-            fprintf(f, "%s\n", sBorder >= 0 ? sBorderName[sBorder] : "none");
+            fprintf(f, "%s\n", name);
             fclose(f);
         }
     }
-    fprintf(stderr, "[mister] border %s\n", sBorder >= 0 ? sBorderName[sBorder] : "none");
+    fprintf(stderr, "[mister] screen style %s\n", name);
 }
 
 static bool Open(void) {
@@ -301,7 +306,8 @@ static bool Open(void) {
     }
     strncpy(sCorner, Env("DOS_PIP_CORNER", "tr"), 2);
     const char *scale = Env("DOS_SCALE", "int");
-    sIntScale = sScaleInt = strcmp(scale, "fill") != 0;
+    sFill = !strcmp(scale, "fill");
+    sIntScale = !sFill;
     sHotkeys = strcmp(Env("DOS_HOTKEYS", "1"), "0") != 0;
 
     p_GenTextures(T_COUNT, sTex);
@@ -313,22 +319,27 @@ static bool Open(void) {
         p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_WRAP_T, K_CLAMP_TO_EDGE);
     }
     LoadBorders(Env("DOS_BORDER", "borders"));
-    if (sBorders > 0) {
-        int chosen = !strcmp(scale, "border") ? 0 : -1;
+    {
+        int chosen = !strcmp(scale, "border") && sBorders > 0 ? 0 : -1;
+        bool fill = sFill;
         char file[512], name[64] = "";
         BorderFile(file, sizeof file);
         FILE *f = fopen(file, "r");
         if (f != NULL) {
-            // "none", or one of the borders; one no longer there leaves DOS_SCALE's choice
+            // int, fill (none: an older file's, DOS_SCALE's scale), or one of the borders; one no longer there leaves
+            // DOS_SCALE's choice
             if (fscanf(f, "%63s", name) == 1) {
-                chosen = !strcmp(name, "none") ? -1 : chosen;
+                if (!strcmp(name, "int") || !strcmp(name, "fill") || !strcmp(name, "none")) {
+                    chosen = -1;
+                    fill = !strcmp(name, "fill") || (!strcmp(name, "none") && fill);
+                }
                 for (int i = 0; i < sBorders; i++) {
                     chosen = !strcmp(name, sBorderName[i]) ? i : chosen;
                 }
             }
             fclose(f);
         }
-        ShowBorder(chosen, false);
+        ShowStyle(chosen, fill, false);
     }
     InputOpen();
     fprintf(stderr, "[mister] Pinedra: %dx%d window, layout %s, pip %d%% %s, main %s, scale %s, hotkeys %s\n",
@@ -560,7 +571,8 @@ static void InputPoll(void) {
 
 // Player 1's buttons as the core passed them (for the log), and the screen hotkeys: on their press L3 the second
 // screen on or off, R3 the screens swapped; L2 or R2 held, the other screen in the main one's place; the right stick
-// pushed right or left, the next border or the one before (once a push: it goes back near the middle for the next)
+// pushed right or left, the next border or the one before, up or down fill or the whole scale (once a push: it goes
+// back near the middle for the next)
 #define STICK_PUSHED 80
 #define STICK_BACK 40
 static uint32_t Controls(int *count, char *name, size_t nameSize) {
@@ -580,15 +592,19 @@ static uint32_t Controls(int *count, char *name, size_t nameSize) {
             sShowSecond = !sShowSecond;
             fprintf(stderr, "[mister] second screen %s\n", sShowSecond ? "on" : "off");
         }
-        const int x = sPadAxes[2];
-        if (!pushed && (x >= STICK_PUSHED || x <= -STICK_PUSHED)) {
+        const int x = sPadAxes[2], y = sPadAxes[3];
+        const int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+        if (!pushed && (ax >= STICK_PUSHED || ay >= STICK_PUSHED)) {
             pushed = true;
-            if (sBorders > 0) {
+            if (ax >= ay && sBorders > 0) {
                 // -1 (none) to sBorders - 1, round
                 const int next = (sBorder + 1 + (x > 0 ? 1 : sBorders)) % (sBorders + 1) - 1;
-                ShowBorder(next, true);
+                ShowStyle(next, sFill, true);
+            } else if (ay > ax) {
+                // From a border to fill, else the other of fill and the whole scale
+                ShowStyle(-1, sBorder >= 0 || !sFill, true);
             }
-        } else if (pushed && x < STICK_BACK && x > -STICK_BACK) {
+        } else if (pushed && ax < STICK_BACK && ay < STICK_BACK) {
             pushed = false;
         }
         if (r && !prevR) {
