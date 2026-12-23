@@ -30,3 +30,9 @@ OS_SNPrintf
 # only the game's own instructions can be redirected there
 GX_SendFifo48B
 GXi_NopClearFifo128_
+
+# DoS's alarms are its own code (OS_SetAlarm, OS_CancelAlarm and the timer 1 handler are unnamed, so never patched), on
+# its own tick (timer 0, started by its own OS_InitTick). The layer's OS_InitAlarm set up the layer's alarm queue, which
+# nothing used, in place of the game's: timer 1 reserved, the queue emptied. OS_CreateAlarm only clears two fields
+OS_InitAlarm
+OS_CreateAlarm

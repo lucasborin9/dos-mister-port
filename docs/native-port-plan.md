@@ -457,6 +457,36 @@ a report's `.log`, `.inputs` and `.sav` replay here frame for frame. No decompil
 
 R1, R2, R5 first; R4 once the drive scripts exist; R3 only if reports call for it.
 
+### R1: the patched functions against SDK 2.0 (2026-12-23)
+
+The game's own ARM code for each one (`decomp/extracted/arm9/arm9.bin`, disassembled) read next to the layer's C.
+
+| Functions | Result |
+|---|---|
+| BIOS: CpuSet, CpuFastSet, Sqrt, GetCRC16, BitUnPack, LZ77 8-bit, RL 8-bit, Div, Mod, waits, Halt, SoftReset, IsDebugger | same as the DS BIOS for what DoS passes (CpuFastSet rounds to 8 words; BitUnPack's zero flag and offset; Div's r0/r1 pair) |
+| MI copies and fills (Clear/Copy 16 and 32, Send32, the Fast pair, Copy32B/36B/48B/64B, Zero36B, CpuFill8, CpuCopy8, SwapWord, WaitDma) | same arguments; sizes not a whole number of units take one more, as the game's loops do; WaitDma gives DMA0 the same dummy transfer |
+| DMA starts (the four ITCM MIi_DmaSetParams variants) | done at once (M6); every transfer DoS starts is immediate or a display/vblank start |
+| OS contexts (Init/Save/Load) | same layout in 2.0 and 4.2 (registers, sp_svc, then the divider's CPContext at 0x48). The layer's switch doesn't save the divider: harmless, as interrupts and switches come only at OS calls, never between the game's divider write and its read |
+| OS interrupts, IRQ mask, lock IDs, proc mode, spin wait, halt, terminate, protection unit, caches | same results (lock IDs 0x40–0x7F most significant bit first, error 0xFFFFFFFD) |
+| **OS_InitAlarm, OS_CreateAlarm** | **fixed**: DoS's alarms (OS_SetAlarm and the timer 1 handler, unnamed) are its own code on its own tick (timer 0, its own OS_InitTick), but OS_InitAlarm went to the layer's alarm queue, which nothing used, and the game's setup (timer 1 reserved, its queue emptied) never ran. Both stay the game's now (`keep_native.txt`). OS_Sleep, called once in the game, depends on them |
+| PXI, CARD (ROM reads, backup, identify), CTRDG | in use since M4 (files, saves); same arguments |
+| WM (22) | the layer's radio ignores the game's system buffer, and its answers only fill fields at the same offsets in both versions; ReadStatus copies SDK 2.0's 0x7B8 bytes (M7) |
+| MTX identities, rotations and copies | same matrix layouts |
+| Stubs OS_UnlockCard, OS_UnlockCartridge, OSi_IsThreadInitialized | only behind the layer's weak fallbacks, which DoS never calls |
+
+### R2: the hardware model where DoS reaches it (2026-12-23)
+
+| Area | Result |
+|---|---|
+| VRAM mirrors | **fixed** (the Library list, M7): every bank also at its mirrors in its engine's window |
+| Palettes and OAM | they repeat every 2 KiB on the DS; the host maps by 4 KiB pages, so the other half of each page is memory of its own. Not written in the 58,000-frame replay of the user's run; the frame code now says so in the log once if it ever is |
+| Main RAM | mirrored four times to 0x02FFFFFF, DTCM over its mirror only, as on the DS |
+| 8-bit writes | the host takes them everywhere. Where the DS ignores them (palettes and OAM at least), code that relied on that would show wrong colours or sprites here; not looked for in DoS's own code. The SDK's byte fill and copy move halfwords on the DS, so the layer's byte versions end the same |
+| DMA | immediate, vblank, hblank, display start, main memory display and 3D FIFO starts modelled; card and cartridge starts would log a warning, never seen |
+| Timers | prescalers, cascade, reload on overflow, interrupts. **Fixed**: a reload written equal to the counter's value then was taken for no write; the module's register stub now tells the host it was a write (1 in 65,536 alarms would have run with the last reload) |
+| Divider, square root | 32/32, 64/32, 64/64; division by zero (±1 against the sign, the numerator as remainder, the flag) and the smallest number by −1 as on the DS |
+| Interrupts | raised as the display, timers and DMA reach them; taken where the SDK takes them (OS calls), handlers then update the hardware, as M4–M6 relied on |
+
 ## M7: the rest of the game (started 2026-12-22)
 
 The user plays and reports; between reports, the parts of the game a play-through doesn't reach early are checked under

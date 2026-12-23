@@ -21,6 +21,7 @@ void pc_gpu3d_flush(void);
 void pc_gpu3d_port_write(uintptr_t addr, uint32_t word);
 void pc_dma_run_pending(void);
 void pc_vram_sync(void);
+void pc_timer_note_write(uintptr_t addr);
 
 #define ALIAS_FIRST (0x04000000u + DOS_GX_ALIAS)
 #define ALIAS_END (ALIAS_FIRST + 0x1000u)
@@ -81,6 +82,11 @@ static void Store(uint32_t address, uint32_t value, int size) {
         }
         // The banks' registers and the divider's are plain storage, by byte
         address = (uint32_t)(uintptr_t)pc_reg_storage(reg);
+        // A timer's storage holds its counter: the host is told that this is a write, so that a reload equal to the
+        // counter is taken too
+        if (reg >= 0x04000100u && reg < 0x04000110u) {
+            pc_timer_note_write(reg);
+        }
     }
     if (size == 4) {
         *(volatile uint32_t *)address = value;

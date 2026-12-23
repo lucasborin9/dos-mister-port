@@ -268,8 +268,32 @@ static void DrawAndSwap(void) {
     }
 }
 
+// The palettes and OAM (2 KiB each) repeat every 2 KiB on the DS; the host can map memory only by 4 KiB pages, so the
+// rest of each one's page is memory of its own. A write there would be lost: said once in the log, for a report to show.
+// Looked at once a second
+static void CheckPastPalettesAndOam(void) {
+    static unsigned frames;
+    static bool told;
+    if (told || ++frames % 60 != 0) {
+        return;
+    }
+    static const uintptr_t kPast[2] = {0x05000800u, 0x07000800u};
+    for (int i = 0; i < 2; i++) {
+        const volatile uint32_t *words = (const volatile uint32_t *)kPast[i];
+        for (int w = 0; w < 0x800 / 4; w++) {
+            if (words[w] != 0) {
+                fprintf(stderr, "dos-mister: the game wrote past the %s, at %08x (on the DS, a mirror)\n",
+                        i == 0 ? "palettes" : "OAM", (unsigned)(kPast[i] + 4 * w));
+                told = true;
+                return;
+            }
+        }
+    }
+}
+
 // On the game's thread, once the last frame is drawn
 static void LogFrame(void) {
+    CheckPastPalettesAndOam();
     static double lastCpu, lastWaited;
     static bool tried;
     if (!tried) {

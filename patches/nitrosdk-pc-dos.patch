@@ -1712,6 +1712,62 @@ index cbf81bb..c3ff314 100644
          if (sStream != NULL) {
              int queued = SDL_GetAudioStreamQueued(sStream);
              // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
+diff --git a/host/timer.c b/host/timer.c
+index e034267..dfab90a 100644
+--- a/host/timer.c
++++ b/host/timer.c
+@@ -32,6 +32,8 @@ static Slot sSlot;
+ static int sSlotTimer = -1;
+ static uint16_t sGivenCounter;
+ static uint16_t sGivenControl;
++// dos-mister: the access wrote TMxCNT_L. A reload written equal to the counter it was given is otherwise taken for none
++static bool sReloadWritten;
+ // Interrupts requested by overflows found while giving storage, for the next update to return
+ static uint32_t sRequests;
+ 
+@@ -112,7 +114,7 @@ void pc_timer_flush(uint64_t cycle) {
+     }
+     int index = sSlotTimer;
+     sSlotTimer = -1;
+-    if (sSlot.halves[0] != sGivenCounter) {
++    if (sReloadWritten || sSlot.halves[0] != sGivenCounter) {
+         sTimers[index].reload = sSlot.halves[0];
+     }
+     if (sSlot.halves[1] != sGivenControl) {
+@@ -128,11 +130,18 @@ void *pc_timer_register_access(uintptr_t addr, uint64_t cycle) {
+     int index = (int)((addr - TIMERS_FIRST) / 4);
+     Update(cycle);
+     sSlotTimer = index;
++    sReloadWritten = false;
+     sGivenCounter = sSlot.halves[0] = sTimers[index].counter;
+     sGivenControl = sSlot.halves[1] = sTimers[index].control;
+     return (uint8_t *)&sSlot + (addr & 3);
+ }
+ 
++void pc_timer_note_write(uintptr_t addr) {
++    if (sSlotTimer >= 0 && (addr & 3) < 2) {
++        sReloadWritten = true;
++    }
++}
++
+ uint32_t pc_timer_update(uint64_t cycle) {
+     pc_timer_flush(cycle);
+     Update(cycle);
+diff --git a/host/timer.h b/host/timer.h
+index b219fdf..d3a0935 100644
+--- a/host/timer.h
++++ b/host/timer.h
+@@ -15,6 +15,10 @@
+ // The timers' storage for an access to addr, or NULL if it is no timer's. Takes the last access's writes first
+ void *pc_timer_register_access(uintptr_t addr, uint64_t cycle);
+ 
++// dos-mister: the access just given storage for addr was a write there, for code that knows it, so that a reload written
++// equal to the counter is still taken
++void pc_timer_note_write(uintptr_t addr);
++
+ // Every timer stopped at 0 with no access pending, as at power on
+ void pc_timer_reset(void);
+ 
 diff --git a/host/video.c b/host/video.c
 index 0ffe018..55292d4 100644
 --- a/host/video.c
