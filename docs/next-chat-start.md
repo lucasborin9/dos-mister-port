@@ -61,8 +61,10 @@ in the snowy forest"). Confirmed on the MiSTer: replay `dos-20261222-214300` has
 3. **The blinking map marker on the top screen** differs slightly in brightness.
 4. **The other five overlay drawing functions** (listed under "State now"): find what draws through them, and check it
    looks right.
-5. **Later:** M5's remaining check against the recomp, the missing 2D features, the wireless split, the remaining
-   unnamed M1 functions, and M7 (the rest of the game, bosses with G3D, other modes).
+5. **M7, the rest of the game** (plan, "M7"): the wireless modes now back out cleanly and Enemy Set works; the
+   missing 2D features look unneeded (the game asks only for text BGs). Left: what play reports, the remaining
+   unnamed M1 functions as they come up, and M5's check against the recomp if ever needed. Decompiling only if really
+   needed: the target is the MiSTer, not a PC build.
 
 ## How to work here
 

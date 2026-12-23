@@ -225,3 +225,26 @@ static void StartDma(u32 no, u32 src, u32 dest, u32 ctrl) {
 void dos_dma_set_params(u32 no, u32 src, u32 dest, u32 ctrl) {
     StartDma(no, src, dest, ctrl);
 }
+
+// SDK 2.0's WM_StartConnect, which SDK 4.2 made a macro for WM_StartConnectEx with no SSID, power saving on and open
+// authentication. The SDK layer's radio has nobody in range, so it answers that the connection failed
+int WM_StartConnectEx(void (*callback)(void *), const void *info, const unsigned char *ssid, int powerSave,
+                      unsigned short authMode);
+int dos_wm_start_connect(void (*callback)(void *), const void *info) {
+    return WM_StartConnectEx(callback, info, 0, 1, 0);
+}
+
+// WM_ReadStatus at SDK 2.0's size of WMStatus (0x7B8 bytes, the game's own copies that much). The layer's status is
+// SDK 4.2's, larger, and copied whole it overran the buffer that the game's wireless shutdown keeps on its stack. The
+// game reads the state, the first field, which both have in the same place
+const void *WMi_GetStatusAddress(void);
+int dos_wm_read_status(void *status) {
+    if (status == 0) {
+        return 6; // WM_ERRCODE_INVALID_PARAM
+    }
+    const unsigned char *from = WMi_GetStatusAddress();
+    for (unsigned int i = 0; i < 0x7b8u; i++) {
+        ((unsigned char *)status)[i] = from[i];
+    }
+    return 0;
+}

@@ -21,7 +21,7 @@ void dos_clear_code_cache(unsigned int start, unsigned int end);
 
 // Moves the 3D ports' addresses in newly loaded ARM code to the host's alias (dos_boot.c)
 void dos_redirect_gx_ports(unsigned int start, unsigned int end);
-// Whether this is exactly where one of the ROM's overlays goes (dos_boot.c)
+// Whether this is exactly where one of the ROM's overlays goes, logged when it is (dos_boot.c)
 int dos_is_overlay(unsigned int start, unsigned int size);
 
 #endif

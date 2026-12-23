@@ -11,6 +11,8 @@
 
 #include "dos_module.h"
 
+#include <stdio.h>
+
 // DoS (USA, ACVE) as the decomp config describes it (decomp/extracted/arm9/arm9.yaml, decomp/config/arm9)
 #define GAME_CODE 0x45564341u    // "ACVE"
 #define MODULE_PARAMS 0x02000b00u // build_info: autoload list, its end, autoload data, BSS start and end
@@ -97,6 +99,10 @@ static void ReadOverlayTable(void) {
 int dos_is_overlay(unsigned int start, unsigned int size) {
     for (unsigned int i = 0; i < sOverlayCount; i++) {
         if (sOverlays[i].start == start && sOverlays[i].size == size) {
+            // In the log, to tell which parts of the game a run went through
+            char line[64];
+            snprintf(line, sizeof line, "dos: overlay %u loaded", i);
+            pc_host->log(line);
             return 1;
         }
     }

@@ -31,6 +31,12 @@ DC_InvalidateRange                  dos_cache_nothing
 DC_StoreRange                       dos_cache_nothing
 DC_WaitWriteBufferEmpty             dos_cache_nothing
 
+# SDK 2.0's WM_StartConnect(callback, bssDesc): the layer has SDK 4.2's WM_StartConnectEx
+WM_StartConnect                     dos_wm_start_connect
+# SDK 2.0's WMStatus is 0x7B8 bytes (what the game's WM_ReadStatus copies); SDK 4.2's is larger and overran the game's
+# buffer on its stack
+WM_ReadStatus                       dos_wm_read_status
+
 # Found by running (crash reports name the address); unnamed in the decomp so far
 0x0206b628                          dos_ctrdg_init   # CTRDG_Init (M1 libalign "asm" match): waits on the ARM7's CTRDG service
 

@@ -10,8 +10,6 @@ FS_EndOverlay
 FS_UnloadOverlayImage
 
 # Named by M1 from their place alone (libalign "gap?", no code compared): kept as the game's code until confirmed
-WM_SetIndCallback
-WM_SetMPDataToPortEx
 memmove
 qsort
 

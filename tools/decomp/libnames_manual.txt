@@ -288,3 +288,15 @@
 0x02067dd8 CARD_Enable               # stores the enable word
 0x02067de8 CARD_CheckEnabled         # OS_Terminate unless CARD_IsEnabled
 0x02067e14 CARD_IsEnabled            # reads the enable word (M1 had CARD_GetResultCode)
+
+# WM (checked 2026-12-22): each request calls WMi_SetCallbackTable(id, callback) and WMi_SendCommand(id, ...) with
+# the SDK's command id (WM_Reset 1 and WM_PowerOff 6 as named before). The id names the function
+0x020695f4 WMi_SendCommand           # called by every request below with its command id in r0
+0x02069e44 WM_StartConnect           # id 12 START_CONNECT (SDK 2.0's two-argument form)
+0x02069f5c WM_StartScan              # id 10 START_SCAN
+0x0206a060 WM_StartParent            # id 8 START_PARENT (libalign had it as WM_EndParent; DoS has no END_PARENT)
+0x0206a530 WM_StartMP                # id 14 START_MP
+0x0206a384 WM_SetMPDataToPortEx      # id 15 SET_MP_DATA
+0x0206af50 WM_MeasureChannel         # id 30 MEASURE_CHANNEL
+0x02069760 WM_Finish                # checks initialized and idle, then clears the work pointer and the initialized flag; the game calls it once the status is READY
+0x02069de8 WM_SetPortCallback        # 3 arguments: callback and argument stored per port at work+0xC0/+0x100 (was WM_SetIndCallback)

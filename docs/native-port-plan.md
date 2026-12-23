@@ -439,6 +439,35 @@ other screen in the main one's place until let go (not in the stacked and side l
 these four buttons while the hotkeys are on: the host takes L2 for fast forward and R2/R3 for the touch screen.
 `port/mister/mister_present.c`; `DOS_HOTKEYS=0` gives the buttons back to the game.
 
+## M7: the rest of the game (started 2026-12-22)
+
+The user plays and reports; between reports, the parts of the game a play-through doesn't reach early are checked under
+qemu with scripted presses (frames recorded, contact sheets).
+
+**Overlays seen so far.** The log names each overlay as it loads (`dos: overlay N loaded`). The user's runs up to the
+second boss loaded 0–6, 14, 23, 27, 28 and 30; Enemy Set mode loads 21.
+
+**2D features the GPU path lacks.** Probably not needed: the SDK's mode calls (`GX_SetGraphicsMode`,
+`GXS_SetGraphicsMode`, four calls, all in main) ask for text BGs only, plus the VRAM display of the intro film. Words
+that look like affine register addresses in overlays 8, 10, 11, 17, 20 and 21 turned out to be packed game data, not
+register accesses. A screen that needs a missing feature still falls back to software and says so in the log.
+
+**Title screen modes** (2026-12-22, under qemu with the user's save):
+- Enemy Set: the editor and Play work.
+- Wireless (Soul Trade, VS Mode) hung for good once B was pressed. With no wireless on the MiSTer they should behave as
+  a DS with nobody nearby: "Checking wireless connection…", and B back to the menu. Three faults:
+  - Of DoS's WM functions only 16 went to the SDK layer's radio model (`wm_nitro.c`, nobody in range). Start Scan,
+    Start Connect, Start MP, Measure Channel and WM_Finish were unnamed and ran as DoS's own code, whose commands go
+    to an ARM7 wireless firmware that NitroSDK-PC doesn't have. Each request passes its SDK command id to
+    `WMi_SendCommand` (0x020695F4), which names it. M1 also had START_PARENT's function as WM_EndParent and
+    WM_SetPortCallback as WM_SetIndCallback (`tools/decomp/libnames_manual.txt`). All 22 now go to the layer; SDK 2.0's
+    two-argument WM_StartConnect goes through `dos_wm_start_connect`.
+  - The game's shutdown loop ends with WM_Finish; DoS's own copy refused (its own WM_Init never ran), and the game
+    switched the radio on and off again forever.
+  - WM_ReadStatus copied SDK 4.2's WMStatus (up to 2 KiB) into SDK 2.0's 0x7B8-byte buffer on the shutdown function's
+    stack, over its saved return address: a jump to 0 as it returned. `dos_wm_read_status` copies 0x7B8 bytes.
+- Now both modes search, B goes back to the save screen and the menus, and the game then starts from the title.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking
