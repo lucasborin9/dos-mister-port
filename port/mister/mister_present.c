@@ -14,9 +14,11 @@
 //   DOS_PIP_SIZE=N              the small screen's width, percent of the big one's (default 25)
 //   DOS_PIP_CORNER=tl|tr|bl|br  its corner (default tr)
 //   DOS_PIP_MAIN=top|bottom     which screen is the big one (default bottom, where the game plays)
-//   DOS_SCALE=int|fill          the largest whole scale, every DS pixel the same size (default: 512 x 384 for one
+//   DOS_SCALE=int|fill|border   the largest whole scale, every DS pixel the same size (default: 512 x 384 for one
 //                               screen, the small one at half size in the window's corner, DOS_PIP_SIZE ignored), or
-//                               fill the window (2.5x)
+//                               fill the window (2.5x), or the whole scale over a picture around it (DOS_BORDER)
+//   DOS_BORDER=<file.png>       the picture for DOS_SCALE=border: 640 x 480, the window's size, drawn behind the
+//                               screens, so its middle (x 64 to 575, y 48 to 431 for one screen) is the game's
 //   DOS_VSYNC=0|1               swaps wait for the screen (default 1)
 //   DOS_MISTER_3D=0             keeps the 3D layer in software
 //   DOS_MISTER_AUDIO=0          no sound to /dev/MrAudio
@@ -73,6 +75,8 @@ enum {
     K_CLAMP_TO_EDGE = 0x812F,
     K_COLOR_BUFFER_BIT = 0x4000,
 };
+#define BORDER_TEX_W 1024
+#define BORDER_TEX_H 512
 
 #define PRESENT_GL(X)                                                                                                 \
     X(void, Viewport, (int, int, int, int))                                                                           \
@@ -93,7 +97,9 @@ enum {
     X(void, End, (void))                                                                                              \
     X(void, TexCoord2f, (float, float))                                                                               \
     X(void, Vertex2f, (float, float))                                                                                 \
-    X(void, Color4f, (float, float, float, float))
+    X(void, Color4f, (float, float, float, float))                                                                    \
+    X(void, PushMatrix, (void))                                                                                       \
+    X(void, PopMatrix, (void))
 
 #define PRESENT_DECLARE(ret, name, args) static ret(*p_##name) args;
 PRESENT_GL(PRESENT_DECLARE)
@@ -106,7 +112,8 @@ static double (*pnd_refresh)(double);
 static void *(*pnd_proc)(const char *);
 
 static int sState; // 0 not tried, 1 on, -1 off
-enum { T_TOP, T_BOTTOM, T_OVER, T_COUNT };
+enum { T_TOP, T_BOTTOM, T_OVER, T_BORDER, T_COUNT };
+static bool sBorder; // the picture for DOS_SCALE=border is in T_BORDER
 static unsigned sTex[T_COUNT];
 static uint32_t sPad[TEX * TEX];
 static DosMisterSplit sSplit[2];
@@ -151,6 +158,30 @@ void *dos_mister_gl_proc(const char *name) {
 DosMisterSplit *dos_mister_split(int buffer) { return &sSplit[buffer & 1]; }
 
 static void InputOpen(void);
+
+// The picture around the screens, into a texture of its own, the window's size in its top left corner
+static void LoadBorder(const char *file) {
+    SDL_Surface *loaded = SDL_LoadPNG(file);
+    SDL_Surface *argb = loaded != NULL ? SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_ARGB8888) : NULL;
+    SDL_DestroySurface(loaded);
+    if (argb == NULL || argb->w > BORDER_TEX_W || argb->h > BORDER_TEX_H) {
+        fprintf(stderr, "[mister] no border from %s: %s\n", file, argb == NULL ? SDL_GetError() : "larger than 1024 x 512");
+        SDL_DestroySurface(argb);
+        return;
+    }
+    uint32_t *pixels = calloc((size_t)BORDER_TEX_W * BORDER_TEX_H, 4);
+    if (pixels != NULL) {
+        for (int y = 0; y < argb->h; y++) {
+            memcpy(&pixels[y * BORDER_TEX_W], (const uint8_t *)argb->pixels + (size_t)y * argb->pitch, (size_t)argb->w * 4);
+        }
+        p_BindTexture(K_TEXTURE_2D, sTex[T_BORDER]);
+        p_TexImage2D(K_TEXTURE_2D, 0, K_RGBA, BORDER_TEX_W, BORDER_TEX_H, 0, K_BGRA, K_UNSIGNED_BYTE, pixels);
+        free(pixels);
+        sBorder = true;
+        fprintf(stderr, "[mister] border %s, %d x %d\n", file, argb->w, argb->h);
+    }
+    SDL_DestroySurface(argb);
+}
 
 static bool Open(void) {
     sLib = dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
@@ -205,7 +236,8 @@ static bool Open(void) {
         sShowSecond = false;
     }
     strncpy(sCorner, Env("DOS_PIP_CORNER", "tr"), 2);
-    sIntScale = strcmp(Env("DOS_SCALE", "int"), "fill") != 0;
+    const char *scale = Env("DOS_SCALE", "int");
+    sIntScale = strcmp(scale, "fill") != 0;
     sHotkeys = strcmp(Env("DOS_HOTKEYS", "1"), "0") != 0;
 
     p_GenTextures(T_COUNT, sTex);
@@ -216,10 +248,13 @@ static bool Open(void) {
         p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_WRAP_S, K_CLAMP_TO_EDGE);
         p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_WRAP_T, K_CLAMP_TO_EDGE);
     }
+    if (!strcmp(scale, "border")) {
+        LoadBorder(Env("DOS_BORDER", "border.png"));
+    }
     InputOpen();
     fprintf(stderr, "[mister] Pinedra: %dx%d window, layout %s, pip %d%% %s, main %s, scale %s, hotkeys %s\n",
-            WINDOW_W, WINDOW_H, layout, sPipSize, sCorner, sMain ? "bottom" : "top", sIntScale ? "int" : "fill",
-            sHotkeys ? "on" : "off");
+            WINDOW_W, WINDOW_H, layout, sPipSize, sCorner, sMain ? "bottom" : "top",
+            sBorder ? "border" : sIntScale ? "int" : "fill", sHotkeys ? "on" : "off");
     return true;
 }
 
@@ -583,6 +618,41 @@ int dos_mister_begin(DosMisterPlace places[2]) {
 
 void dos_mister_end(void) { pnd_swap(); }
 
+// The border, over the cleared window, before the screens; the matrices and the state as they were
+static void DrawBorder(void) {
+    p_MatrixMode(K_PROJECTION);
+    p_PushMatrix();
+    p_MatrixMode(K_MODELVIEW);
+    p_PushMatrix();
+    SetupState();
+    p_Enable(K_BLEND);
+    p_BlendFunc(K_SRC_ALPHA, K_ONE_MINUS_SRC_ALPHA);
+    p_BindTexture(K_TEXTURE_2D, sTex[T_BORDER]);
+    p_Color4f(1, 1, 1, 1);
+    const float tw = (float)WINDOW_W / BORDER_TEX_W, th = (float)WINDOW_H / BORDER_TEX_H;
+    p_Begin(K_QUADS);
+    p_TexCoord2f(0, 0);
+    p_Vertex2f(0, 0);
+    p_TexCoord2f(tw, 0);
+    p_Vertex2f(WINDOW_W, 0);
+    p_TexCoord2f(tw, th);
+    p_Vertex2f(WINDOW_W, WINDOW_H);
+    p_TexCoord2f(0, th);
+    p_Vertex2f(0, WINDOW_H);
+    p_End();
+    p_Disable(K_BLEND);
+    p_MatrixMode(K_PROJECTION);
+    p_PopMatrix();
+    p_MatrixMode(K_MODELVIEW);
+    p_PopMatrix();
+}
+
+void dos_mister_background(void) {
+    if (sState == 1 && sBorder) {
+        DrawBorder();
+    }
+}
+
 bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bottom, int bottom_width) {
     static double since, spent;
     static int frames;
@@ -628,6 +698,10 @@ bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bott
     SetupState();
     p_ClearColor(0, 0, 0, 1);
     p_Clear(K_COLOR_BUFFER_BIT);
+    if (sBorder) {
+        DrawBorder();
+        SetupState();
+    }
     // The big screen first, the small one over it
     const int order[2] = {main, second};
     for (int i = 0; i < 2; i++) {

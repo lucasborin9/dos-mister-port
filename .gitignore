@@ -31,3 +31,6 @@ dos-*.profile
 dos-*.sav
 dos-*.frames
 dos-*.driver
+
+# A border picture made from the game's art: kept out of the repository
+/dos-border*.png

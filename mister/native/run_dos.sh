@@ -11,8 +11,11 @@
 # save is the .sav file next to it.
 # The game's screen is shown at 2x (every DS pixel the same size), the other one small in the corner: L3 hides it, R3
 # swaps the two, and L2 or R2 held shows the other screen until let go (Select, L and R stay the game's).
-# DOS_SCREENS=pip|stacked|side|top|bottom picks the layout, DOS_SCALE=fill fills the screen (2.5x, uneven pixels),
-# PND_240P=1 gives a 15 kHz CRT 240 lines without interlace. DOS_GPU=0 draws on the CPU.
+# DOS_SCREENS=pip|stacked|side|top|bottom picks the layout, DOS_SCALE=fill fills the screen (2.5x, uneven pixels) and
+# DOS_SCALE=border keeps 2x with a picture around it (border.png here, 640 x 480, or DOS_BORDER=<file>), PND_240P=1
+# gives a 15 kHz CRT 240 lines without interlace. DOS_GPU=0 draws on the CPU.
+# settings.txt here, lines of NAME=value, sets any of DOS_SCREENS, DOS_SCALE, DOS_BORDER, DOS_PIP_CORNER, DOS_PIP_MAIN,
+# DOS_PIP_SIZE and PND_240P for every start; what is set when this script starts goes first.
 # Your buttons are written next to the log (.inputs), with the save as it was at the start (.sav): the same run can
 # then be played again on the PC to find a fault
 # Every frame's times go to a .frames file, for tools/frame_times.py. PND_FRAMES_AHEAD and PND_CORE_AHEAD (1 here) are
@@ -23,6 +26,16 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SECS="${1:-180}"
 ROM="$HERE/Castlevania - Dawn of Sorrow (USA).nds"
 [ -f "$ROM" ] || { echo "Put your ROM here first: $ROM"; exit 1; }
+
+if [ -f "$HERE/settings.txt" ]; then
+  while IFS='=' read -r KEY VALUE; do
+    VALUE="$(echo "$VALUE" | tr -d '\r')"
+    case "$KEY" in
+      DOS_SCREENS|DOS_SCALE|DOS_BORDER|DOS_PIP_CORNER|DOS_PIP_MAIN|DOS_PIP_SIZE|PND_240P)
+        eval "[ -n \"\${$KEY+x}\" ]" || export "$KEY=$VALUE" ;;
+    esac
+  done < "$HERE/settings.txt"
+fi
 
 # One run at a time: two would share the GPU and the sound, and the first to end would load the menu over the other
 LOCK=/tmp/dos-native.lock
