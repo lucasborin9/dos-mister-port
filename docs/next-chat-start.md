@@ -53,9 +53,8 @@ The drops at the first boss and in the snowy forest are fixed (textures keep the
 in the snowy forest"). Confirmed on the MiSTer: replay `dos-20261222-214300` has 5–9 late frames per 1,000 at
 43,000–50,000 (171–189 before), and play run `dos-20261222-215819` runs at 59.9 fps with no software fallback.
 
-1. **Fog is not drawn by the GPU path.** Some castle rooms use it (DISP3DCNT 0x0399, fog colour 0, offset 0x0062, linear
-   table 00,04,08…7c, shift 3, polygons with attr bit 15), and without it those walls look too bright. Add it in
-   `port/gl3d/gpu3d_gl.c` and check against the software pictures with `gf.sh`.
+1. **Fog is drawn by the GPU path since 2026-12-23** (per vertex; plan, R4). Only the Abyss rooms 17 and 18 stay too
+   bright: a translucent layer over the fogged far wall would need a fog pass after the polygons.
 2. **Translucent 3D over the 2D background comes out a little too strong.** This shows on Soma's trails and the
    tornado enemy.
 3. **The blinking map marker on the top screen** differs slightly in brightness.

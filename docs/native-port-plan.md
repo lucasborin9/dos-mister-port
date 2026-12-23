@@ -508,9 +508,14 @@ Six rooms come out wrong, all from fog, which the GPU path doesn't draw: the Los
 Abyss rooms 17 and 18. Their far background is clear and bright where the DS hazes and darkens it (85–95% of pixels
 within 16).
 
+**Fog, drawn since (2026-12-23):** the GPU renderer works out the fog's density at each vertex and darkens the
+polygon by it (`port/gl3d/gpu3d_gl.c`, FogOn). The Lost Village rooms went to 98.6–99.4%; no other room changed. The
+Abyss rooms only to 86–89%: there a translucent layer that doesn't write depth lies over the fogged far wall, and the DS
+fogs both by the far wall's depth, after the polygons, which a vertex can't know.
+
 ### Known issues (for the release notes)
 
-- **Fog isn't drawn** in the six rooms above: their far background is brighter and clearer than on a DS.
+- **Fog is only partly drawn in the Abyss** (rooms 17 and 18): the far wall's lower part is brighter than on a DS.
 - **Translucent 3D over the 2D background is a little too strong** (Soma's trails, the tornado enemy).
 - **The blinking marker on the map** is slightly brighter or darker than on a DS.
 - **Wireless works as a DS with nobody nearby:** Soul Trade and VS Mode open and back out, but there's no one to

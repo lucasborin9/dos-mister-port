@@ -13,11 +13,12 @@
 // - textures of all seven formats, decoded from VRAM to RGBA once and cached while their bytes stay the same
 // - modulate and decal modes, toon colours (without highlight's addition), polygon alpha, color 0 transparency,
 //   transparent texels never drawn, the alpha test, the depth test (less, or equal), depth
-//   writes of translucent polygons only when they ask, the clear colour and depth
-// What it leaves out for now: shadow volumes (not drawn), the translucent polygon ID rule, edge marking, fog, the
-// DS's anti-aliasing (the GPU's own two samples a pixel stand in), wireframe polygons (drawn filled), the rear plane
-// bitmap. Dawn of Sorrow uses fog in a few rooms (the Lost Village rooms 5, 6, 13 and 18, the Abyss rooms 17 and 18,
-// found in R4), which come out without it; the rest it never uses.
+//   writes of translucent polygons only when they ask, the clear colour and depth, the translucent polygon ID rule
+// - fog, by each vertex's depth (FogOn below), for the black fog of a few of Dawn of Sorrow's rooms (the Lost Village
+//   rooms 5, 6, 13 and 18, the Abyss rooms 17 and 18, found in R4)
+// What it leaves out for now: shadow volumes (not drawn), edge marking, the DS's anti-aliasing (the GPU's own two
+// samples a pixel stand in), wireframe polygons (drawn filled), the rear plane bitmap. Dawn of Sorrow uses none of
+// these in the scenes measured.
 //
 // Environment:
 //   NITROSDK_PC_RENDERER=gl    selects it (gpu3d.c)
@@ -52,23 +53,30 @@
 #define REG32(a) (*(volatile const uint32_t *)(uintptr_t)(a))
 // The 3D engine's registers as they are when a list is drawn, or were when dos_gl3d_hold took them
 static struct {
-    uint16_t cnt, clearDepth, toon[32];
-    uint8_t alphaRef;
-    uint32_t clearColor;
+    uint16_t cnt, clearDepth, toon[32], fogOffset;
+    uint8_t alphaRef, fogTable[32];
+    uint32_t clearColor, fogColor;
 } sRegs;
 #define REG_DISP3DCNT sRegs.cnt
 #define REG_ALPHA_TEST_REF sRegs.alphaRef
 #define REG_CLEAR_COLOR sRegs.clearColor
 #define REG_CLEAR_DEPTH sRegs.clearDepth
 #define REG_TOON_TABLE sRegs.toon
+#define REG_FOG_COLOR sRegs.fogColor
+#define REG_FOG_OFFSET sRegs.fogOffset
+#define REG_FOG_TABLE sRegs.fogTable
 
 #define DISP3DCNT_TEXTURES 0x0001
 #define DISP3DCNT_ALPHA_TEST 0x0004
 #define DISP3DCNT_ALPHA_BLEND 0x0008
+#define DISP3DCNT_FOG_ALPHA_ONLY 0x0040
+#define DISP3DCNT_FOG 0x0080
+#define DISP3DCNT_FOG_SHIFT(cnt) (((cnt) >> 8) & 15)
 
 #define ATTR_MODE(attr) (((attr) >> 4) & 3)
 #define ATTR_DEPTH_WRITE_TRANSLUCENT 0x0800
 #define ATTR_DEPTH_EQUAL 0x4000
+#define ATTR_FOG 0x8000
 #define ATTR_ALPHA(attr) (((attr) >> 16) & 31)
 
 #define TEXTURE_SLOT_SIZE 0x20000
@@ -298,7 +306,10 @@ static void ReadRegs(void) {
     sRegs.clearDepth = REG16(0x04000354);
     for (int i = 0; i < 32; i++) {
         sRegs.toon[i] = REG16(0x04000380 + i * 2);
+        sRegs.fogTable[i] = REG8(0x04000360 + i);
     }
+    sRegs.fogColor = REG32(0x04000358);
+    sRegs.fogOffset = REG16(0x0400035c);
 }
 
 // Everything but the textures that a list drawn later, on another thread, depends on: the registers, the slots, and
@@ -817,6 +828,37 @@ static bool SameIdOverlaps(const Gpu3dPolygonList *list, const int *order, int c
     return false;
 }
 
+// The fog's density at a depth of the depth buffer's upper 15 bits, 0 to 128, as the software renderer has it: the
+// table's 32 entries at FOG_OFFSET plus 1 to 32 steps of 0x400 >> the shift, in a straight line between two
+static int FogDensity(int depth) {
+    int step = SDL_max(1, 0x400 >> DISP3DCNT_FOG_SHIFT(REG_DISP3DCNT));
+    int from = depth - (REG_FOG_OFFSET & 0x7fff) - step;
+    int index = from < 0 ? 0 : from / step;
+    int fraction = from < 0 ? 0 : from % step;
+    int first = REG_FOG_TABLE[SDL_min(index, 31)] & 0x7f;
+    int second = REG_FOG_TABLE[SDL_min(index + 1, 31)] & 0x7f;
+    int density = index >= 31 ? first : first + (second - first) * fraction / step;
+    return density == 127 ? 128 : density;
+}
+
+// Fog as the vertices can carry it, its density worked out at each vertex instead of each pixel. The DS mixes each
+// fogged pixel toward the fog colour and its alpha toward the fog's alpha, by the density at its depth, after the
+// polygons; the 2D engine then blends the 3D layer by that alpha over the layer below. With the fog colour black, the
+// colour and alpha mixed are the polygon's own times (1 - density). Dawn of Sorrow's fog is black with alpha 0, and
+// what lies under its fogged rooms is black: an opaque polygon there comes out as its colour times (1 - density)
+// squared, drawn without blending, so it still hides what is behind it; a translucent one has its colour and alpha
+// times (1 - density). Left out: a translucent polygon that keeps the depth below takes the fog of that depth on the DS
+// (in the Abyss, the far wall's layer over it stays too bright here); fog of another colour (only its alpha is done)
+static bool sFogLogged;
+
+static bool FogOn(uint32_t attr) {
+    return (REG_DISP3DCNT & DISP3DCNT_FOG) && (attr & ATTR_FOG);
+}
+
+static bool FogBlack(void) {
+    return !(REG_DISP3DCNT & DISP3DCNT_FOG_ALPHA_ONLY) && REG_FOG_COLOR == 0;
+}
+
 static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
     uint32_t attr = p->attr;
     int mode = ATTR_MODE(attr);
@@ -830,7 +872,7 @@ static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
         .texture = textured ? TextureFor(p->texImage, p->paletteBase) : 0,
         .env = mode == 1 ? K_DECAL : K_MODULATE,
         .stencil = p->translucent && sSameIdOverlaps ? (int)((attr >> 24) & 63) + 1 : 0,
-        .blend = p->translucent && (cnt & DISP3DCNT_ALPHA_BLEND),
+        .blend = (p->translucent && (cnt & DISP3DCNT_ALPHA_BLEND)) || (FogOn(attr) && !FogBlack()),
         .depthWrite = !p->translucent || (attr & ATTR_DEPTH_WRITE_TRANSLUCENT),
         .depthEqual = (attr & ATTR_DEPTH_EQUAL) != 0,
     };
@@ -842,6 +884,13 @@ static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
     float invW = 1.0f / (float)t.width, invH = 1.0f / (float)t.height;
     int alpha5 = ATTR_ALPHA(attr) == 0 ? 31 : ATTR_ALPHA(attr);
     uint8_t a8 = (uint8_t)(alpha5 * 8 + 7); // the DS blends by (alpha + 1) / 32
+    bool fog = FogOn(attr);
+    bool fogColor = fog && !(cnt & DISP3DCNT_FOG_ALPHA_ONLY);
+    int fogAlpha = (int)((REG_FOG_COLOR >> 16) & 31);
+    if (fogColor && (REG_FOG_COLOR & 0x7fff) != 0 && !sFogLogged) {
+        fprintf(stderr, "dos-mister: fog of colour %04x: only its alpha is drawn\n", REG_FOG_COLOR & 0x7fff);
+        sFogLogged = true;
+    }
     int first = sVertexCount;
     for (int k = 0; k < p->vertexCount; k++) {
         const Gpu3dVertex *v = &p->vertices[k];
@@ -876,6 +925,22 @@ static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
         o->g = (uint8_t)SDL_clamp(g * (255.0f / 31.0f) + 0.5f, 0.0f, 255.0f);
         o->b = (uint8_t)SDL_clamp(b * (255.0f / 31.0f) + 0.5f, 0.0f, 255.0f);
         o->a = a8;
+        if (fog) {
+            // The depth buffer's upper 15 bits, which for w are 20.12 fixed point
+            float buffer = wBuffer ? v->w * 4096.0f : v->z;
+            int density = FogDensity((int)SDL_clamp(buffer, 0.0f, (float)0xffffff) >> 9);
+            int keep = 128 - density;
+            if (FogBlack() && !p->translucent) {
+                keep = keep * keep / 128; // over black: its colour times its alpha, both times (1 - density)
+            } else {
+                o->a = (uint8_t)((fogAlpha * 255 / 31 * density + o->a * keep) / 128);
+            }
+            if (fogColor && (REG_FOG_COLOR & 0x7fff) == 0) {
+                o->r = (uint8_t)(o->r * keep / 128);
+                o->g = (uint8_t)(o->g * keep / 128);
+                o->b = (uint8_t)(o->b * keep / 128);
+            }
+        }
     }
     for (int k = 1; k + 1 < p->vertexCount; k++) {
         sIndices[sIndexCount++] = (uint16_t)first;
