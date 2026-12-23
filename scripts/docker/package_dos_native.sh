@@ -36,5 +36,12 @@ cp "$PND/core/Pinedra SDK.rbf" "$OUT/core/PinedraSDK.rbf"
 cp -L "$SRC/armhf-prefix/lib/libSDL3.so.0" "$OUT/lib/"
 # The SDK's launcher, which starts play.sh when MiSTer loads the core under the game's name (launcher.txt)
 sed 's/\r$//' "$PND/standalone/launcher.sh" > "$OUT/launcher.sh"
+# Whose each file is, and the licenses that ship with them
+cp "$PORT/mister/native/NOTICE.md" "$OUT/"
+mkdir -p "$OUT/licenses"
+cp "$SRC/nitrosdk-pc/LICENSE" "$OUT/licenses/NitroSDK-PC.txt"
+cp "$SRC/SDL3-src/LICENSE.txt" "$OUT/licenses/SDL3.txt"
+# The version, for the logs: the tag, or the commit after it
+git -C "$PORT" describe --tags --always --dirty > "$OUT/VERSION" 2>/dev/null || echo unknown > "$OUT/VERSION"
 chmod +x "$OUT/nitrosdk-pc" "$OUT/run_dos.sh" "$OUT/play.sh" "$OUT/launcher.sh" "$PORT/dist/Scripts/dos_setup.sh"
 du -sh "$OUT"; ls -la "$OUT"

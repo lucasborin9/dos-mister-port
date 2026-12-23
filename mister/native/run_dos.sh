@@ -79,6 +79,7 @@ mister_cmd "load_core $HERE/core/PinedraSDK.rbf"
 sleep 8
 
 grep -iE "^ *(\[|vsync_adjust|video_mode|direct_video|vga_scaler|vrr_mode)" /media/fat/MiSTer.ini >> "$LOG" 2>/dev/null
+echo "version $(cat "$HERE/VERSION" 2>/dev/null)" >> "$LOG"
 
 cd "$HERE"
 # The host keeps its settings and console file under XDG folders; /root/.local is read-only on the MiSTer

@@ -38,6 +38,7 @@ SAVE="${ROM%.nds}.sav"
 # starts at the time of day and runs with the game
 CLOCK="$(date +%H:%M)"
 echo "clock $CLOCK" >> "$LOG"
+echo "version $(cat "$HERE/VERSION" 2>/dev/null)" >> "$LOG"
 
 cd "$HERE"
 env LD_LIBRARY_PATH="$HERE/lib" XDG_CONFIG_HOME="$HERE/config" XDG_STATE_HOME="$HERE/state" DOS_MISTER_PINEDRA=1 \

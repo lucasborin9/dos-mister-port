@@ -11,12 +11,10 @@ ever committed.
 
 ## Installing and playing
 
-1. Build the package (see `tools/wsl/README.md`). It makes `dist/dos-native` and `dist/Scripts/dos_setup.sh`.
-   Copy both to the MiSTer's SD card:
-   ```
-   scp -r dist/dos-native root@<mister-ip>:/media/fat/
-   scp dist/Scripts/dos_setup.sh root@<mister-ip>:/media/fat/Scripts/
-   ```
+1. Download `dos-mister-port-<version>.zip` from the
+   [releases](https://github.com/lucasborin9/dos-mister-port/releases) and unzip it at the top of the MiSTer's SD
+   card (`/media/fat`): it holds `dos-native/` and `Scripts/dos_setup.sh`. To build it yourself instead, see
+   "Building" below.
 2. Put your ROM in `/media/fat/dos-native/` or `/media/fat/games/NDS/`, under any name.
 3. In MiSTer's menu, open **Scripts** and run **dos_setup**. It asks nothing. It:
    - finds your ROM, checks that it's the USA release (by its SHA-1), and copies it into `dos-native` under the name
@@ -116,6 +114,16 @@ logo, sky, characters on both sides, and a DS Lite.
 - Heavy rooms (the snowy forest, the first boss) can still drop a frame now and then: the game itself uses 13–15 ms
   of the 16.7 ms frame there.
 - The Menace fight and Julius mode's last room weren't reached in testing.
+
+## Building
+
+In WSL with Docker: `bash scripts/docker/package_dos_native.sh` builds `dist/dos-native` and `dist/Scripts/dos_setup.sh`
+(it needs the NitroSDK-PC checkout with `patches/nitrosdk-pc-dos.patch`, the ntrtwl NitroSDK headers and the Pinedra SDK,
+see `docs/native-port-plan.md`), and `bash tools/make_release.sh` zips them. To copy a build to the MiSTer:
+```
+scp -r dist/dos-native root@<mister-ip>:/media/fat/
+scp dist/Scripts/dos_setup.sh root@<mister-ip>:/media/fat/Scripts/
+```
 
 ## Repository
 
