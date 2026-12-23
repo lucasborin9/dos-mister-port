@@ -20,9 +20,9 @@
 //   DOS_BORDER=<file or folder> the borders (default the folder "borders"): PNGs of 640 x 480, the window's size, drawn
 //                               over the big screen and under the small one, by their alpha: where the game shows
 //                               (x 64 to 575, y 48 to 431 for one screen) transparent, and their edges there may round
-//                               it. A folder's, up to 8, in the order of their names. L3 held half a second shows the
-//                               next one, and after the last none (the scale DOS_SCALE says, int for border); the
-//                               choice is kept in dos-border.txt under XDG_CONFIG_HOME, over DOS_SCALE, until the file
+//                               it. A folder's, up to 8, in the order of their names. The right stick pushed right
+//                               shows the next one, left the one before, with none (the scale DOS_SCALE says, int for
+//                               border) after the last and before the first; the choice is kept in dos-border.txt under XDG_CONFIG_HOME, over DOS_SCALE, until the file
 //                               goes
 //   DOS_VSYNC=0|1               swaps wait for the screen (default 1)
 //   DOS_MISTER_3D=0             keeps the 3D layer in software
@@ -30,9 +30,10 @@
 //   DOS_HOTKEYS=0               no screen hotkeys. They sit on buttons the DS doesn't have, so that Select, L and R
 //                               stay the game's: L3 the second screen on or off, R3 the screens swapped, L2 or R2 held
 //                               the other screen shown in the main one's place for as long as it is held (a peek; not
-//                               in the stacked and side layouts, which show both). With them on, the game is given
-//                               none of these four buttons (the host would take L2 for fast forward, R2 and R3 for
-//                               the touch screen)
+//                               in the stacked and side layouts, which show both), the right stick pushed right or left
+//                               the next border or the one before. With them on, the game is given none of these four
+//                               buttons nor the right stick (the host would take L2 for fast forward, R2, R3 and the
+//                               right stick for the touch screen)
 // The driver's own overlay (frame rate, CPU and GPU time) is PND_HUD=1 in the start script.
 
 #include "mister_present.h"
@@ -550,19 +551,20 @@ static void InputPoll(void) {
     }
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFTX, (Sint16)(sPadAxes[0] * 256));
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFTY, (Sint16)(sPadAxes[1] * 256));
-    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTX, (Sint16)(sPadAxes[2] * 256));
-    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTY, (Sint16)(sPadAxes[3] * 256));
+    // Nor the right stick, which picks the border (and would be the host's touch cursor, which the game, patched, needs not)
+    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTX, sHotkeys ? 0 : (Sint16)(sPadAxes[2] * 256));
+    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTY, sHotkeys ? 0 : (Sint16)(sPadAxes[3] * 256));
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, (buttons & (1u << 12)) ? 32767 : 0);
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, (buttons & (1u << 13)) ? 32767 : 0);
 }
 
-// Player 1's buttons as the core passed them (for the log), and the screen hotkeys: L3 let go within half a second
-// the second screen on or off, held for it the next border; R3 the screens swapped on its press; L2 or R2 held, the
-// other screen in the main one's place
-#define HOLD_SECONDS 0.5
+// Player 1's buttons as the core passed them (for the log), and the screen hotkeys: on their press L3 the second
+// screen on or off, R3 the screens swapped; L2 or R2 held, the other screen in the main one's place; the right stick
+// pushed right or left, the next border or the one before (once a push: it goes back near the middle for the next)
+#define STICK_PUSHED 80
+#define STICK_BACK 40
 static uint32_t Controls(int *count, char *name, size_t nameSize) {
-    static bool prevL, prevR, prevPeek, held;
-    static double pressed;
+    static bool prevL, prevR, prevPeek, pushed;
     InputPoll();
     uint32_t buttons = sPadButtons;
     *count = sCtl != NULL;
@@ -575,16 +577,19 @@ static uint32_t Controls(int *count, char *name, size_t nameSize) {
             prevPeek = sPeek;
         }
         if (l && !prevL) {
-            pressed = Now();
-            held = false;
-        } else if (l && !held && Now() - pressed >= HOLD_SECONDS) {
-            held = true;
-            if (sBorders > 0) {
-                ShowBorder(sBorder + 1 < sBorders ? sBorder + 1 : -1, true);
-            }
-        } else if (!l && prevL && !held) {
             sShowSecond = !sShowSecond;
             fprintf(stderr, "[mister] second screen %s\n", sShowSecond ? "on" : "off");
+        }
+        const int x = sPadAxes[2];
+        if (!pushed && (x >= STICK_PUSHED || x <= -STICK_PUSHED)) {
+            pushed = true;
+            if (sBorders > 0) {
+                // -1 (none) to sBorders - 1, round
+                const int next = (sBorder + 1 + (x > 0 ? 1 : sBorders)) % (sBorders + 1) - 1;
+                ShowBorder(next, true);
+            }
+        } else if (pushed && x < STICK_BACK && x > -STICK_BACK) {
+            pushed = false;
         }
         if (r && !prevR) {
             sMain ^= 1;

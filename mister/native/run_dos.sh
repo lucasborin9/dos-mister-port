@@ -10,8 +10,9 @@
 # Needs your own ROM (USA) in this folder as "Castlevania - Dawn of Sorrow (USA).nds". It is read, never changed; your
 # save is the .sav file next to it.
 # The game's screen is shown at 2x (every DS pixel the same size), the other one small in the corner: L3 hides it, R3
-# swaps the two, and L2 or R2 held shows the other screen until let go (Select, L and R stay the game's). L3 held half
-# a second shows the next border (the PNGs in borders/ here), then none; the last one chosen stays for the next start.
+# swaps the two, and L2 or R2 held shows the other screen until let go (Select, L and R stay the game's). The right
+# stick pushed right or left shows the next border or the one before (the PNGs in borders/ here, and none); the last
+# one chosen stays for the next start.
 # DOS_SCREENS=pip|stacked|side|top|bottom picks the layout, DOS_SCALE=fill fills the screen (2.5x, uneven pixels) and
 # DOS_SCALE=border starts with the first border (borders/ here, 640 x 480 each, or DOS_BORDER=<file or folder>), PND_240P=1
 # gives a 15 kHz CRT 240 lines without interlace. DOS_GPU=0 draws on the CPU.
