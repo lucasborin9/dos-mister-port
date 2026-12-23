@@ -27,6 +27,8 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 - **The user's package**, `dist/dos-native`, holds the texture versions (2026-12-22). Install by copying the folder to
   `/media/fat/dos-native/` and run `sh /media/fat/dos-native/run_dos.sh 1200` (20 minutes). The script also has
   `measure` and `replay dos-<time>` modes, and every run brings back `.log`, `.inputs`, `.sav` and `.frames`.
+- **Screen hotkeys** (2026-12-22): L3 second screen on/off, R3 swap, L2/R2 held peek at the other screen. Select,
+  L and R are the game's alone.
 - **What works:** boot to the end of play tested so far (up to the second boss), sound, saves, the menus and HUD,
   integer scaling, the CRT output, and the controller. 59.9 fps on average over 70,800 frames in the last run
   (`dos-20261221-162328`).

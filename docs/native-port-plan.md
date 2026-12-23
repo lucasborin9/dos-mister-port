@@ -433,6 +433,12 @@ replay takes the same course as on the MiSTer):
   5–9 late frames per 1,000 there, against 171–189; the user's play (`dos-20261222-215819`, 43,500 frames) runs at 59.9
   fps, one late frame every ~4 s, no software fallback. From here on, faults are fixed as they show up in play.
 
+**Screen hotkeys off the DS's buttons** (2026-12-22, the user's request): Select+L and Select+R clashed with the game
+(Select opens the map). Now L3 shows or hides the second screen, R3 swaps the screens, and L2 or R2 held shows the
+other screen in the main one's place until let go (not in the stacked and side layouts). The game is given none of
+these four buttons while the hotkeys are on: the host takes L2 for fast forward and R2/R3 for the touch screen.
+`port/mister/mister_present.c`; `DOS_HOTKEYS=0` gives the buttons back to the game.
+
 ## M3: 2D on Pinedra (2026-12-20)
 
 **What the room scene asks of the 2D engines** (`tools/g2replay/g2stats.py` on a 240-frame capture, Soma walking

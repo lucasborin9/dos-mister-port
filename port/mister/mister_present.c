@@ -20,7 +20,12 @@
 //   DOS_VSYNC=0|1               swaps wait for the screen (default 1)
 //   DOS_MISTER_3D=0             keeps the 3D layer in software
 //   DOS_MISTER_AUDIO=0          no sound to /dev/MrAudio
-//   DOS_HOTKEYS=0               no screen hotkeys (Select+L: the second screen on or off, Select+R: swap them)
+//   DOS_HOTKEYS=0               no screen hotkeys. They sit on buttons the DS doesn't have, so that Select, L and R
+//                               stay the game's: L3 the second screen on or off, R3 the screens swapped, L2 or R2 held
+//                               the other screen shown in the main one's place for as long as it is held (a peek; not
+//                               in the stacked and side layouts, which show both). With them on, the game is given
+//                               none of these four buttons (the host would take L2 for fast forward, R2 and R3 for
+//                               the touch screen)
 // The driver's own overlay (frame rate, CPU and GPU time) is PND_HUD=1 in the start script.
 
 #include "mister_present.h"
@@ -114,6 +119,13 @@ static Layout sLayout = L_PIP;
 static int sPipSize = 25;
 static int sMain = 1; // the big screen (pip), the one shown (single), the upper or left one (stacked, side)
 static bool sShowSecond = true, sHotkeys = true;
+static bool sPeek; // L2 or R2 held: the other screen in the main one's place
+
+// The screen in the main place now: sMain, or the other one while peeking
+static int Main(void) {
+    const bool both = sShowSecond && (sLayout == L_STACKED || sLayout == L_SIDE);
+    return sMain ^ (sPeek && !both);
+}
 static char sCorner[3] = "tr";
 static int sIntScale;
 
@@ -418,29 +430,34 @@ static void InputPoll(void) {
         {10, SDL_GAMEPAD_BUTTON_BACK},          {11, SDL_GAMEPAD_BUTTON_START},
         {14, SDL_GAMEPAD_BUTTON_LEFT_STICK},    {15, SDL_GAMEPAD_BUTTON_RIGHT_STICK},
     };
+    // The screen hotkeys' buttons (L2, R2, L3, R3) aren't the game's while they are on
+    const uint32_t buttons = sHotkeys ? sPadButtons & ~0xF000u : sPadButtons;
     for (size_t i = 0; i < sizeof kMap / sizeof kMap[0]; i++) {
-        SDL_SetJoystickVirtualButton(sVirtual, kMap[i].button, (sPadButtons >> kMap[i].bit) & 1);
+        SDL_SetJoystickVirtualButton(sVirtual, kMap[i].button, (buttons >> kMap[i].bit) & 1);
     }
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFTX, (Sint16)(sPadAxes[0] * 256));
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFTY, (Sint16)(sPadAxes[1] * 256));
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTX, (Sint16)(sPadAxes[2] * 256));
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTY, (Sint16)(sPadAxes[3] * 256));
-    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, (sPadButtons & (1u << 12)) ? 32767 : 0);
-    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, (sPadButtons & (1u << 13)) ? 32767 : 0);
+    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, (buttons & (1u << 12)) ? 32767 : 0);
+    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, (buttons & (1u << 13)) ? 32767 : 0);
 }
 
-// Player 1's buttons as the core passed them (for the log), and the screen hotkeys on their press: Select+L the
-// second screen on or off, Select+R the screens swapped
+// Player 1's buttons as the core passed them (for the log), and the screen hotkeys: on their press L3 the second
+// screen on or off, R3 the screens swapped; L2 or R2 held, the other screen in the main one's place
 static uint32_t Controls(int *count, char *name, size_t nameSize) {
-    static bool prevL, prevR;
+    static bool prevL, prevR, prevPeek;
     InputPoll();
     uint32_t buttons = sPadButtons;
     *count = sCtl != NULL;
     snprintf(name, nameSize, "%s", sCtl != NULL ? "MiSTer gamepad" : "none");
     if (sHotkeys) {
-        bool select = (buttons & (1u << 10)) != 0;
-        bool l = select && (buttons & (1u << 8));
-        bool r = select && (buttons & (1u << 9));
+        const bool l = (buttons & (1u << 14)) != 0, r = (buttons & (1u << 15)) != 0;
+        sPeek = (buttons & (3u << 12)) != 0;
+        if (sPeek != prevPeek) {
+            fprintf(stderr, "[mister] peek %s\n", sPeek ? "on" : "off");
+            prevPeek = sPeek;
+        }
         if (l && !prevL) {
             sShowSecond = !sShowSecond;
             fprintf(stderr, "[mister] second screen %s\n", sShowSecond ? "on" : "off");
@@ -500,7 +517,7 @@ static void DumpSplit(const DosMisterSplit *split) {
 
 // Where the screens go now
 static void Place(Rect rect[2], bool shown[2]) {
-    const int main = sMain, second = sMain ^ 1;
+    const int main = Main(), second = main ^ 1;
     Layout layout = sShowSecond ? sLayout : L_TOP; // L_TOP here: the main screen alone
     if (sShowSecond && (sLayout == L_TOP || sLayout == L_BOTTOM)) {
         layout = L_PIP; // a single-screen layout with the second screen asked for
@@ -556,7 +573,7 @@ int dos_mister_begin(DosMisterPlace places[2]) {
     int count = 0;
     // The big screen first, the small one over it
     for (int i = 0; i < 2; i++) {
-        const int s = sMain ^ i;
+        const int s = Main() ^ i;
         if (shown[s]) {
             places[count++] = (DosMisterPlace){s, rect[s].x, rect[s].y, rect[s].w, rect[s].h};
         }
@@ -583,7 +600,7 @@ bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bott
     Rect rect[2] = {{0}, {0}};
     bool shown[2] = {false, false};
     Place(rect, shown);
-    const int main = sMain, second = sMain ^ 1;
+    const int main = Main(), second = main ^ 1;
 
     // Engine A's screen, split around the 3D layer, when the 3D layer is on the GPU
     unsigned front = dos_gpu2d_front_index() & 1;
