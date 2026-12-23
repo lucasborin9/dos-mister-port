@@ -16,10 +16,14 @@
 //   DOS_PIP_MAIN=top|bottom     which screen is the big one (default bottom, where the game plays)
 //   DOS_SCALE=int|fill|border   the largest whole scale, every DS pixel the same size (default: 512 x 384 for one
 //                               screen, the small one at half size in the window's corner, DOS_PIP_SIZE ignored), or
-//                               fill the window (2.5x), or the whole scale over a picture around it (DOS_BORDER)
-//   DOS_BORDER=<file.png>       the picture for DOS_SCALE=border: 640 x 480, the window's size, drawn over the big
-//                               screen and under the small one, by its alpha: where the game shows (x 64 to 575,
-//                               y 48 to 431 for one screen) it is transparent, and its edges there may round it
+//                               fill the window (2.5x), or the whole scale with a border (DOS_BORDER)
+//   DOS_BORDER=<file or folder> the borders (default the folder "borders"): PNGs of 640 x 480, the window's size, drawn
+//                               over the big screen and under the small one, by their alpha: where the game shows
+//                               (x 64 to 575, y 48 to 431 for one screen) transparent, and their edges there may round
+//                               it. A folder's, up to 8, in the order of their names. L3 held half a second shows the
+//                               next one, and after the last none (the scale DOS_SCALE says, int for border); the
+//                               choice is kept in dos-border.txt under XDG_CONFIG_HOME, over DOS_SCALE, until the file
+//                               goes
 //   DOS_VSYNC=0|1               swaps wait for the screen (default 1)
 //   DOS_MISTER_3D=0             keeps the 3D layer in software
 //   DOS_MISTER_AUDIO=0          no sound to /dev/MrAudio
@@ -113,8 +117,13 @@ static double (*pnd_refresh)(double);
 static void *(*pnd_proc)(const char *);
 
 static int sState; // 0 not tried, 1 on, -1 off
-enum { T_TOP, T_BOTTOM, T_OVER, T_BORDER, T_COUNT };
-static bool sBorder; // the picture for DOS_SCALE=border is in T_BORDER
+enum { T_TOP, T_BOTTOM, T_OVER, T_COUNT };
+#define MAX_BORDERS 8
+static unsigned sBorderTex[MAX_BORDERS];
+static char sBorderName[MAX_BORDERS][64];
+static int sBorders;     // loaded
+static int sBorder = -1; // shown, or -1 none
+static bool sScaleInt;   // DOS_SCALE's own, for no border
 static unsigned sTex[T_COUNT];
 static uint32_t sPad[TEX * TEX];
 static DosMisterSplit sSplit[2];
@@ -160,8 +169,11 @@ DosMisterSplit *dos_mister_split(int buffer) { return &sSplit[buffer & 1]; }
 
 static void InputOpen(void);
 
-// The picture around the screens, into a texture of its own, the window's size in its top left corner
+// A border into a texture of its own, the window's size in its top left corner
 static void LoadBorder(const char *file) {
+    if (sBorders == MAX_BORDERS) {
+        return;
+    }
     SDL_Surface *loaded = SDL_LoadPNG(file);
     SDL_Surface *argb = loaded != NULL ? SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_ARGB8888) : NULL;
     SDL_DestroySurface(loaded);
@@ -175,13 +187,63 @@ static void LoadBorder(const char *file) {
         for (int y = 0; y < argb->h; y++) {
             memcpy(&pixels[y * BORDER_TEX_W], (const uint8_t *)argb->pixels + (size_t)y * argb->pitch, (size_t)argb->w * 4);
         }
-        p_BindTexture(K_TEXTURE_2D, sTex[T_BORDER]);
+        unsigned tex;
+        p_GenTextures(1, &tex);
+        p_BindTexture(K_TEXTURE_2D, tex);
+        p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_MIN_FILTER, K_NEAREST);
+        p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_MAG_FILTER, K_NEAREST);
+        p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_WRAP_S, K_CLAMP_TO_EDGE);
+        p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_WRAP_T, K_CLAMP_TO_EDGE);
         p_TexImage2D(K_TEXTURE_2D, 0, K_RGBA, BORDER_TEX_W, BORDER_TEX_H, 0, K_BGRA, K_UNSIGNED_BYTE, pixels);
         free(pixels);
-        sBorder = true;
-        fprintf(stderr, "[mister] border %s, %d x %d\n", file, argb->w, argb->h);
+        const char *slash = strrchr(file, '/');
+        sBorderTex[sBorders] = tex;
+        snprintf(sBorderName[sBorders], sizeof sBorderName[0], "%s", slash != NULL ? slash + 1 : file);
+        fprintf(stderr, "[mister] border %d: %s, %d x %d\n", sBorders + 1, file, argb->w, argb->h);
+        sBorders++;
     }
     SDL_DestroySurface(argb);
+}
+
+static int CompareNames(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+// A PNG, or a folder's PNGs in the order of their names
+static void LoadBorders(const char *path) {
+    int count = 0;
+    char **names = SDL_GlobDirectory(path, "*.png", SDL_GLOB_CASEINSENSITIVE, &count);
+    if (names == NULL) {
+        LoadBorder(path);
+        return;
+    }
+    qsort(names, (size_t)count, sizeof names[0], CompareNames);
+    for (int i = 0; i < count; i++) {
+        char file[512];
+        snprintf(file, sizeof file, "%s/%s", path, names[i]);
+        LoadBorder(file);
+    }
+    SDL_free(names);
+}
+
+// The border chosen last (L3 held), kept between runs
+static void BorderFile(char *out, size_t size) {
+    snprintf(out, size, "%s/dos-border.txt", Env("XDG_CONFIG_HOME", "."));
+}
+
+static void ShowBorder(int index, bool keep) {
+    sBorder = index;
+    sIntScale = sBorder >= 0 || sScaleInt;
+    if (keep) {
+        char file[512];
+        BorderFile(file, sizeof file);
+        FILE *f = fopen(file, "w");
+        if (f != NULL) {
+            fprintf(f, "%s\n", sBorder >= 0 ? sBorderName[sBorder] : "none");
+            fclose(f);
+        }
+    }
+    fprintf(stderr, "[mister] border %s\n", sBorder >= 0 ? sBorderName[sBorder] : "none");
 }
 
 static bool Open(void) {
@@ -238,7 +300,7 @@ static bool Open(void) {
     }
     strncpy(sCorner, Env("DOS_PIP_CORNER", "tr"), 2);
     const char *scale = Env("DOS_SCALE", "int");
-    sIntScale = strcmp(scale, "fill") != 0;
+    sIntScale = sScaleInt = strcmp(scale, "fill") != 0;
     sHotkeys = strcmp(Env("DOS_HOTKEYS", "1"), "0") != 0;
 
     p_GenTextures(T_COUNT, sTex);
@@ -249,13 +311,27 @@ static bool Open(void) {
         p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_WRAP_S, K_CLAMP_TO_EDGE);
         p_TexParameteri(K_TEXTURE_2D, K_TEXTURE_WRAP_T, K_CLAMP_TO_EDGE);
     }
-    if (!strcmp(scale, "border")) {
-        LoadBorder(Env("DOS_BORDER", "border.png"));
+    LoadBorders(Env("DOS_BORDER", "borders"));
+    if (sBorders > 0) {
+        int chosen = !strcmp(scale, "border") ? 0 : -1;
+        char file[512], name[64] = "";
+        BorderFile(file, sizeof file);
+        FILE *f = fopen(file, "r");
+        if (f != NULL) {
+            if (fscanf(f, "%63s", name) == 1) {
+                chosen = -1;
+                for (int i = 0; i < sBorders; i++) {
+                    chosen = !strcmp(name, sBorderName[i]) ? i : chosen;
+                }
+            }
+            fclose(f);
+        }
+        ShowBorder(chosen, false);
     }
     InputOpen();
     fprintf(stderr, "[mister] Pinedra: %dx%d window, layout %s, pip %d%% %s, main %s, scale %s, hotkeys %s\n",
             WINDOW_W, WINDOW_H, layout, sPipSize, sCorner, sMain ? "bottom" : "top",
-            sBorder ? "border" : sIntScale ? "int" : "fill", sHotkeys ? "on" : "off");
+            sBorder >= 0 ? "border" : sIntScale ? "int" : "fill", sHotkeys ? "on" : "off");
     return true;
 }
 
@@ -479,10 +555,13 @@ static void InputPoll(void) {
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, (buttons & (1u << 13)) ? 32767 : 0);
 }
 
-// Player 1's buttons as the core passed them (for the log), and the screen hotkeys: on their press L3 the second
-// screen on or off, R3 the screens swapped; L2 or R2 held, the other screen in the main one's place
+// Player 1's buttons as the core passed them (for the log), and the screen hotkeys: L3 let go within half a second
+// the second screen on or off, held for it the next border; R3 the screens swapped on its press; L2 or R2 held, the
+// other screen in the main one's place
+#define HOLD_SECONDS 0.5
 static uint32_t Controls(int *count, char *name, size_t nameSize) {
-    static bool prevL, prevR, prevPeek;
+    static bool prevL, prevR, prevPeek, held;
+    static double pressed;
     InputPoll();
     uint32_t buttons = sPadButtons;
     *count = sCtl != NULL;
@@ -495,6 +574,14 @@ static uint32_t Controls(int *count, char *name, size_t nameSize) {
             prevPeek = sPeek;
         }
         if (l && !prevL) {
+            pressed = Now();
+            held = false;
+        } else if (l && !held && Now() - pressed >= HOLD_SECONDS) {
+            held = true;
+            if (sBorders > 0) {
+                ShowBorder(sBorder + 1 < sBorders ? sBorder + 1 : -1, true);
+            }
+        } else if (!l && prevL && !held) {
             sShowSecond = !sShowSecond;
             fprintf(stderr, "[mister] second screen %s\n", sShowSecond ? "on" : "off");
         }
@@ -628,7 +715,7 @@ static void DrawBorder(void) {
     SetupState();
     p_Enable(K_BLEND);
     p_BlendFunc(K_SRC_ALPHA, K_ONE_MINUS_SRC_ALPHA);
-    p_BindTexture(K_TEXTURE_2D, sTex[T_BORDER]);
+    p_BindTexture(K_TEXTURE_2D, sBorderTex[sBorder]);
     p_Color4f(1, 1, 1, 1);
     const float tw = (float)WINDOW_W / BORDER_TEX_W, th = (float)WINDOW_H / BORDER_TEX_H;
     p_Begin(K_QUADS);
@@ -649,7 +736,7 @@ static void DrawBorder(void) {
 }
 
 void dos_mister_border(void) {
-    if (sState == 1 && sBorder) {
+    if (sState == 1 && sBorder >= 0) {
         DrawBorder();
     }
 }
@@ -718,7 +805,7 @@ bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bott
             p_Disable(K_BLEND);
             Brightness(split, rect[s]);
         }
-        if (i == 0 && sBorder) {
+        if (i == 0 && sBorder >= 0) {
             DrawBorder();
             SetupState();
         }
