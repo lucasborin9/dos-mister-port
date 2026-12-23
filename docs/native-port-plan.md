@@ -54,6 +54,7 @@ Written 2026-12-20. Follows `docs/native-port-handoff.md` (next step 1, "settle 
 | M5 | Title screen and menus | Frame hashes match the recomp |
 | M6 | One room playable (the `room` savestate's scene) | Profiled on the MiSTer: the 16.7 ms check |
 | M7 | Rest of the game: overlays, bosses (G3D), modes | Full playthrough |
+| R | Release: find the port's own faults without a full play-through, then a package others can install and report from | Steps R1–R5 below |
 
 M2 and M3 don't depend on the decompilation, so they can run alongside M1. M3 is still measured with the recomp,
 as the handoff suggests.
@@ -438,6 +439,23 @@ replay takes the same course as on the MiSTer):
 other screen in the main one's place until let go (not in the stacked and side layouts). The game is given none of
 these four buttons while the hotkeys are on: the host takes L2 for fast forward and R2/R3 for the touch screen.
 `port/mister/mister_present.c`; `DOS_HOTKEYS=0` gives the buttons back to the game.
+
+## R: release (planned 2026-12-23)
+
+The faults found so far were all the port differing from a DS, never the game's code: a VRAM mirror missing (Library
+list), SDK 4.2's sizes where DoS has 2.0's (WM_ReadStatus), DoS's functions under wrong names (wireless). Each kind can
+be searched for across the whole game instead of waiting for play to reach it. The community then plays and reports;
+a report's `.log`, `.inputs` and `.sav` replay here frame for frame. No decompilation: it doesn't find these faults.
+
+| Step | What | Done when |
+|---|---|---|
+| R1 | Every game function the module patches to the SDK layer (`glue.txt`, 120) checked against SDK 2.0: arguments, struct sizes and layouts, return values, side effects | each one marked same / fixed / harmless, in a table here |
+| R2 | The host's DS hardware model checked where DoS can reach it: VRAM mirrors and 8-bit writes, palette and OAM, DMA modes, timers, divider and square root, IRQs, the 3D FIFO | each area marked as on the DS / fixed / not used by DoS |
+| R3 | (optional, only if players report many wrong pictures) the old recomp runner (melonDS hardware model) as a reference: scripted presses and screen capture, the same save and presses on both, screens compared room by room | |
+| R4 | Scripted runs through every menu, mode and overlay from the user's saves, reporting crashes, hangs and software fallbacks | all 39 overlays loaded at least once without a fault |
+| R5 | The package: install guide (own ROM, patch, controller mapping), version in the log and on screen, save safety, one-step bug report (the run's files), known issues page | a first tagged release |
+
+R1, R2, R5 first; R4 once the drive scripts exist; R3 only if reports call for it.
 
 ## M7: the rest of the game (started 2026-12-22)
 
