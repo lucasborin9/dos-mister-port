@@ -33,18 +33,6 @@ Each game started from the menu leaves its log, its buttons (`.inputs`) and the 
 in `dos-native/logs/` (the last ten runs). Those three files replay the run exactly on a PC, so they make a complete
 bug report.
 
-### Over ssh, for testing
-
-`run_dos.sh` loads the core itself and plays without the menu, for a set time:
-
-| Command | What it does |
-| --- | --- |
-| `sh /media/fat/dos-native/run_dos.sh [seconds]` | Plays (default 180 seconds). |
-| `run_dos.sh measure` | Plays by itself from a new game to the first fight (about 3.5 minutes) and measures where the time goes. Leave the controller alone; your save isn't touched. |
-| `run_dos.sh replay dos-<time> [from] [to]` | Plays one of your runs again (next to the script or in `logs/`) from its `.inputs` and `.sav`, up to frame `to` (default 15000), and measures from frame `from` on (default 6500). |
-
-These runs write `dos-<time>.log`, `.inputs`, `.sav` and `.frames` (frame times) next to the script.
-
 ## Controls
 
 The DS buttons are where you mapped them. The extra buttons a DS doesn't have control the screens:
@@ -58,33 +46,8 @@ The DS buttons are where you mapped them. The extra buttons a DS doesn't have co
 | Right stick up / down | Full screen, or back to integer as it was, with its border |
 
 Select, L and R belong to the game only. The last display style you chose is remembered for the next start
-(`config/dos-border.txt`; delete it to go back to the settings below). `DOS_HOTKEYS=0` gives L2, R2, L3, R3 and the
-right stick back to the game.
-
-## Settings
-
-Lines of `NAME=value` in `/media/fat/dos-native/settings.txt` apply at every start; without the file, the defaults
-below apply. For `run_dos.sh` a value can also be set before the command, for example
-`DOS_SCALE=border sh /media/fat/dos-native/run_dos.sh 1200`; it wins over the file. `DOS_SCALE` is only the first
-start's display: after that, the one chosen with the right stick is used.
-
-| Setting | Values |
-| --- | --- |
-| `DOS_SCREENS` | `pip` (default: the game's screen big, the other small in a corner), `stacked`, `side`, `top`, `bottom` |
-| `DOS_PIP_CORNER` | the small screen's corner: `tr` (default), `tl`, `br`, `bl` |
-| `DOS_PIP_MAIN` | which screen starts big: `bottom` or `top` |
-| `DOS_PIP_SIZE` | the small screen's width in percent (full screen only) |
-| `DOS_SCALE` | `int` (default: 2×, every pixel the same size), `fill` (the whole picture, 2.5×), `border` (2× with the first border) |
-| `DOS_BORDER` | a border PNG or a folder of them (default `borders/`) |
-| `PND_240P=1` | 240 lines without interlace, for a 15 kHz CRT |
-| `DOS_ICE_ANY_ATTACK=0` | only the weapon breaks ice blocks, as with the patch alone |
-| `DOS_GPU=0` | draws on the CPU (slower; for comparing) |
-
-For "full screen" stretched to a 16:9 TV, use the core's OSD: Video → Aspect ratio → Full screen.
-
-**Borders:** every PNG in `borders/` is a border, taken in name order (up to 8). Each is 640 × 480, with a
-transparent window at x 64–575, y 48–431 where the game shows. Five come with the package: characters, sky with the
-logo, sky, characters on both sides, and a DS Lite.
+(`config/dos-border.txt`; delete it to go back to `settings.txt`, see Settings). `DOS_HOTKEYS=0` gives L2, R2, L3,
+R3 and the right stick back to the game.
 
 ## What's new compared to the DS
 
@@ -114,6 +77,43 @@ logo, sky, characters on both sides, and a DS Lite.
 - Heavy rooms (the snowy forest, the first boss) can still drop a frame now and then: the game itself uses 13–15 ms
   of the 16.7 ms frame there.
 - The Menace fight and Julius mode's last room weren't reached in testing.
+
+## Settings
+
+Lines of `NAME=value` in `/media/fat/dos-native/settings.txt` apply at every start; without the file, the defaults
+below apply. For `run_dos.sh` a value can also be set before the command, for example
+`DOS_SCALE=border sh /media/fat/dos-native/run_dos.sh 1200`; it wins over the file. `DOS_SCALE` is only the first
+start's display: after that, the one chosen with the right stick is used.
+
+| Setting | Values |
+| --- | --- |
+| `DOS_SCREENS` | `pip` (default: the game's screen big, the other small in a corner), `stacked`, `side`, `top`, `bottom` |
+| `DOS_PIP_CORNER` | the small screen's corner: `tr` (default), `tl`, `br`, `bl` |
+| `DOS_PIP_MAIN` | which screen starts big: `bottom` or `top` |
+| `DOS_PIP_SIZE` | the small screen's width in percent (full screen only) |
+| `DOS_SCALE` | `int` (default: 2×, every pixel the same size), `fill` (the whole picture, 2.5×), `border` (2× with the first border) |
+| `DOS_BORDER` | a border PNG or a folder of them (default `borders/`) |
+| `PND_240P=1` | 240 lines without interlace, for a 15 kHz CRT |
+| `DOS_ICE_ANY_ATTACK=0` | only the weapon breaks ice blocks, as with the patch alone |
+| `DOS_GPU=0` | draws on the CPU (slower; for comparing) |
+
+For "full screen" stretched to a 16:9 TV, use the core's OSD: Video → Aspect ratio → Full screen.
+
+**Borders:** every PNG in `borders/` is a border, taken in name order (up to 8). Each is 640 × 480, with a
+transparent window at x 64–575, y 48–431 where the game shows. Five come with the package: characters, sky with the
+logo, sky, characters on both sides, and a DS Lite.
+
+## Testing over ssh
+
+`run_dos.sh` loads the core itself and plays without the menu, for a set time:
+
+| Command | What it does |
+| --- | --- |
+| `sh /media/fat/dos-native/run_dos.sh [seconds]` | Plays (default 180 seconds). |
+| `run_dos.sh measure` | Plays by itself from a new game to the first fight (about 3.5 minutes) and measures where the time goes. Leave the controller alone; your save isn't touched. |
+| `run_dos.sh replay dos-<time> [from] [to]` | Plays one of your runs again (next to the script or in `logs/`) from its `.inputs` and `.sav`, up to frame `to` (default 15000), and measures from frame `from` on (default 6500). |
+
+These runs write `dos-<time>.log`, `.inputs`, `.sav` and `.frames` (frame times) next to the script.
 
 ## Building
 
