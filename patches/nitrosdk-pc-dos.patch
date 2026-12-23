@@ -1961,7 +1961,7 @@ index 9ee9ff8..55d860b 100644
  uint8_t pc_vram_bank_cnt(PcVramBank bank);
  
 diff --git a/sdk/nitro/arm7/snd.c b/sdk/nitro/arm7/snd.c
-index b6a3fd8..2988c7e 100644
+index b6a3fd8..17e3c06 100644
 --- a/sdk/nitro/arm7/snd.c
 +++ b/sdk/nitro/arm7/snd.c
 @@ -60,8 +60,15 @@ static void SetChannelTimer(int ch, u32 timer) {
@@ -1992,7 +1992,33 @@ index b6a3fd8..2988c7e 100644
  
      pc_snd_reg_write(SND_REG_CNT(ch), 0, 4);
      pc_host->sound_set_source((unsigned int)ch, data);
-@@ -137,11 +144,25 @@ static void Execute(const SNDCommand *command) {
+@@ -113,9 +120,24 @@ static void SetAlarms(u32 mask, BOOL start) {
+     }
+ }
+ 
+-static void RunAlarms(unsigned long long now) {
++// dos-mister: DoS's opening video fills, on each alarm of its stream, the block of the ring the channel is just
++// starting, which on a DS is written within microseconds, ahead of the samples played. Here alarms go off on the
++// driver's timer, 5.2 ms apart, and the game takes them later still, so the start of each block played old samples, a
++// crackle 128 times a second. A periodic alarm goes off two periods early: the block it fills was last played three
++// blocks before, so it is written ahead of the channel either way
++static unsigned long long AlarmLead(const Alarm *alarm) {
++#if !defined(SDK_THREAD_INFINITY)
++    return alarm->period * 2;
++#else
++    (void)alarm;
++    return 0;
++#endif
++}
++
++static void RunAlarms(unsigned long long time) {
+     for (int i = 0; i < SND_ALARM_COUNT; i++) {
+         Alarm *alarm = &sAlarms[i];
++        const unsigned long long now = time + AlarmLead(alarm);
+         if (!alarm->active || now < alarm->next) {
+             continue;
+         }
+@@ -137,11 +159,25 @@ static void Execute(const SNDCommand *command) {
      const uintptr_t *ptr = command->arg;
      const u32 arg[4] = {(u32)ptr[0], (u32)ptr[1], (u32)ptr[2], (u32)ptr[3]};
  

@@ -538,6 +538,13 @@ static void InputPoll(void) {
             for (int k = 0; k < 4; k++) {
                 sPadAxes[k] = (int8_t)(payload >> (8 * k));
             }
+            // MiSTer sends the right stick only when the pad's mapping in its menu has it: the log says when it
+            // first comes, so a report shows whether it ever did
+            static bool sRightSeen;
+            if (!sRightSeen && (payload >> 16) != 0) {
+                sRightSeen = true;
+                fprintf(stderr, "[mister] right stick seen\n");
+            }
         }
     }
     if (sVirtual == NULL) {
