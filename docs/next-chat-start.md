@@ -16,7 +16,7 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 - Commit each step's work before starting the next one, and do steps in the plan's order. Push only when the user
   asks, and each request covers only that push.
 - Look at anything before deleting or overwriting it.
-- For a MiSTer test, give exact PowerShell `scp`/`ssh` commands (MiSTer at <mister-ip>) and how long the run takes.
+- For a MiSTer test, give exact PowerShell `scp`/`ssh` commands (MiSTer at `<mister-ip>`) and how long the run takes.
   The user runs them from the project folder: no destination on fetches. Keep reports concise.
 - The Metrowerks compiler isn't available; don't fetch it.
 

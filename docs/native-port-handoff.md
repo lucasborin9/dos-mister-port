@@ -26,10 +26,10 @@ Port *Castlevania: Dawn of Sorrow* (USA, `ACVE`) to the MiSTer DE10-Nano as a **
   - Estimate a change's gain before building it, and judge it against the 16.7 ms target. The user dislikes "bets".
 
 ## Environment
-- Windows 11 project folder: `<project>`.
+- Windows 11 project folder: any folder on C: (WSL sees it under `/mnt/c/...`).
 - The Bash tool is devkitPro msys2 bash, which has no python. Run Linux work in WSL (Ubuntu 26.04):
   - Write the script to the scratchpad first, then run `MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -- bash /mnt/c/.../script.sh`. Inline quoting through wsl.exe loses `$vars`.
-- Sources live in WSL at `~/dos-mister/src` (about 3.3 GB). The project folder is mounted at `<project>`.
+- Sources live in WSL at `~/dos-mister/src` (about 3.3 GB).
 - armhf builds run in the Docker container `dos-mister-build` (Debian bullseye, clang-20):
   - It stops on its own: run `docker start dos-mister-build` before each use.
   - Mounts: project → `/port`, `~/dos-mister/src` → `/src`.
