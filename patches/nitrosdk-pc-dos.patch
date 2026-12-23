@@ -1961,10 +1961,38 @@ index 9ee9ff8..55d860b 100644
  uint8_t pc_vram_bank_cnt(PcVramBank bank);
  
 diff --git a/sdk/nitro/arm7/snd.c b/sdk/nitro/arm7/snd.c
-index b6a3fd8..e4cd773 100644
+index b6a3fd8..2988c7e 100644
 --- a/sdk/nitro/arm7/snd.c
 +++ b/sdk/nitro/arm7/snd.c
-@@ -137,11 +137,25 @@ static void Execute(const SNDCommand *command) {
+@@ -60,8 +60,15 @@ static void SetChannelTimer(int ch, u32 timer) {
+     pc_snd_reg_write(SND_REG_TMR(ch), 0x10000 - timer, 2);
+ }
+ 
++// dos-mister: the sound the ARM9 plays on channels of its own, which in DoS is the opening video's, comes from the
++// game at full volume (127, no data shift), as loud as a channel goes, against music near a sixth of that: it is played
++// 12 dB lower, a data shift of 2 more where the game asks for none
++static u32 ArmChannelVolume(u32 volumeAndShift) {
++    return (volumeAndShift & 0x300) == 0 ? volumeAndShift | 0x200 : volumeAndShift;
++}
++
+ static void SetChannelVolume(int ch, u32 volumeAndShift) {
+-    SetCntBits(ch, volumeAndShift, SND_CNT_VOLUME_MASK);
++    SetCntBits(ch, ArmChannelVolume(volumeAndShift), SND_CNT_VOLUME_MASK);
+ }
+ 
+ // The pan a channel the ARM9 drives is given, which a master pan replaces
+@@ -87,8 +94,8 @@ static void SetCaptures(u32 mask, BOOL start) {
+ // place of its SAD register
+ static void SetupChannelPcm(const u32 *arg, const void *data) {
+     int ch = (int)(arg[0] & 0xffff);
+-    u32 cnt = (arg[2] >> 24 & 0x7f) | (arg[2] >> 22 & 3) << 8 | ChannelPan(arg[3] >> 16 & 0x7f) << SND_CNT_PAN_SHIFT |
+-              (arg[3] >> 26 & 3) << 27 | (arg[3] >> 24 & 3) << 29;
++    u32 cnt = ArmChannelVolume((arg[2] >> 24 & 0x7f) | (arg[2] >> 22 & 3) << 8) |
++              ChannelPan(arg[3] >> 16 & 0x7f) << SND_CNT_PAN_SHIFT | (arg[3] >> 26 & 3) << 27 | (arg[3] >> 24 & 3) << 29;
+ 
+     pc_snd_reg_write(SND_REG_CNT(ch), 0, 4);
+     pc_host->sound_set_source((unsigned int)ch, data);
+@@ -137,11 +144,25 @@ static void Execute(const SNDCommand *command) {
      const uintptr_t *ptr = command->arg;
      const u32 arg[4] = {(u32)ptr[0], (u32)ptr[1], (u32)ptr[2], (u32)ptr[3]};
  
