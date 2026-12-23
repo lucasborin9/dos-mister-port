@@ -429,6 +429,9 @@ replay takes the same course as on the MiSTer):
 - `run_dos.sh replay dos-<time> [from] [to]` profiles any stretch of a run, not just 6,500–15,000.
 - Still to see on the MiSTer: the game's thread at 13–15 ms in those rooms leaves little room, and Pinedra's paletted
   textures (its driver applies a draw's palette) would make palette switches cheap in general.
+- **Seventh MiSTer run** (2026-12-22): solved. The replay (`dos-20261222-214300`, frames 43,000–50,000 profiled) has
+  5–9 late frames per 1,000 there, against 171–189; the user's play (`dos-20261222-215819`, 43,500 frames) runs at 59.9
+  fps, one late frame every ~4 s, no software fallback. From here on, faults are fixed as they show up in play.
 
 ## M3: 2D on Pinedra (2026-12-20)
 

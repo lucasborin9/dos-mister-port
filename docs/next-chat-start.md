@@ -22,7 +22,7 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 
 ## State now
 
-- **Everything is committed.** Up to the texture-versions commit (2026-12-22). Pushed up to `814f629`; the commits
+- **Everything is committed.** Up to the commit after the texture versions (2026-12-22). Pushed up to `814f629`; the commits
   after it are local.
 - **The user's package**, `dist/dos-native`, holds the texture versions (2026-12-22). Install by copying the folder to
   `/media/fat/dos-native/` and run `sh /media/fat/dos-native/run_dos.sh 1200` (20 minutes). The script also has
@@ -43,21 +43,23 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 
 ## What to fix next, in order
 
-1. **Frame drops at the first boss and in the snowy area: fixed on the PC, to be checked on the MiSTer.** Those rooms
-   switch texture palettes back and forth every frame, and each switch was decoded and uploaded again. Each texture now
-   keeps its last four contents (plan, M6, "Drops in the snowy forest"). Uploads there fell by 94%. Check: the user
-   plays that stretch again, or runs `run_dos.sh replay dos-20261221-162328 43000 50000` (about 15 minutes), and
-   `tools/frame_times.py` on the new `.frames`, which now also lists uploads. In those rooms the game's thread takes
-   13–15 ms a frame, which is what's left to watch.
-2. **Fog is not drawn by the GPU path.** Some castle rooms use it (DISP3DCNT 0x0399, fog colour 0, offset 0x0062, linear
+**How the user wants to work (2026-12-22):** the frame drops are solved; go on with the port, and fix issues as they
+show up when playing, not in rounds of small refinements. The user's play reports and run logs are the queue. Items 1–4
+below are known differences to fix only when they bother in play.
+
+The drops at the first boss and in the snowy forest are fixed (textures keep their last four contents; plan, M6, "Drops
+in the snowy forest"). Confirmed on the MiSTer: replay `dos-20261222-214300` has 5–9 late frames per 1,000 at
+43,000–50,000 (171–189 before), and play run `dos-20261222-215819` runs at 59.9 fps with no software fallback.
+
+1. **Fog is not drawn by the GPU path.** Some castle rooms use it (DISP3DCNT 0x0399, fog colour 0, offset 0x0062, linear
    table 00,04,08…7c, shift 3, polygons with attr bit 15), and without it those walls look too bright. Add it in
    `port/gl3d/gpu3d_gl.c` and check against the software pictures with `gf.sh`.
-3. **Translucent 3D over the 2D background comes out a little too strong.** This shows on Soma's trails and the
+2. **Translucent 3D over the 2D background comes out a little too strong.** This shows on Soma's trails and the
    tornado enemy.
-4. **The blinking map marker on the top screen** differs slightly in brightness.
-5. **The other five overlay drawing functions** (listed under "State now"): find what draws through them, and check it
+3. **The blinking map marker on the top screen** differs slightly in brightness.
+4. **The other five overlay drawing functions** (listed under "State now"): find what draws through them, and check it
    looks right.
-6. **Later:** M5's remaining check against the recomp, the missing 2D features, the wireless split, the remaining
+5. **Later:** M5's remaining check against the recomp, the missing 2D features, the wireless split, the remaining
    unnamed M1 functions, and M7 (the rest of the game, bosses with G3D, other modes).
 
 ## How to work here
