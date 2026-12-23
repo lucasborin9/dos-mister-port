@@ -12,11 +12,12 @@
 // - opaque polygons in the order given, then translucent ones by their topmost line (or as given, manual sort)
 // - textures of all seven formats, decoded from VRAM to RGBA once and cached while their bytes stay the same
 // - modulate and decal modes, toon colours (without highlight's addition), polygon alpha, color 0 transparency,
-//   transparent texels never drawn, the alpha test, the depth test (less, or "equal" as less-or-equal), depth
+//   transparent texels never drawn, the alpha test, the depth test (less, or equal), depth
 //   writes of translucent polygons only when they ask, the clear colour and depth
 // What it leaves out for now: shadow volumes (not drawn), the translucent polygon ID rule, edge marking, fog, the
 // DS's anti-aliasing (the GPU's own two samples a pixel stand in), wireframe polygons (drawn filled), the rear plane
-// bitmap. Dawn of Sorrow uses none of these in the scenes measured (modulate mode only, paletted textures only).
+// bitmap. Dawn of Sorrow uses fog in a few rooms (the Lost Village rooms 5, 6, 13 and 18, the Abyss rooms 17 and 18,
+// found in R4), which come out without it; the rest it never uses.
 //
 // Environment:
 //   NITROSDK_PC_RENDERER=gl    selects it (gpu3d.c)
@@ -78,7 +79,7 @@ enum {
     K_TRIANGLES = 0x0004,
     K_DEPTH_BUFFER_BIT = 0x0100,
     K_LESS = 0x0201,
-    K_LEQUAL = 0x0203,
+    K_EQUAL = 0x0202,
     K_GREATER = 0x0204,
     K_SRC_ALPHA = 0x0302,
     K_ONE_MINUS_SRC_ALPHA = 0x0303,
@@ -763,7 +764,7 @@ static void ApplyState(const DrawState *s) {
         gl_DepthMask(s->depthWrite);
     }
     if (!sStateValid || s->depthEqual != sState.depthEqual) {
-        gl_DepthFunc(s->depthEqual ? K_LEQUAL : K_LESS);
+        gl_DepthFunc(s->depthEqual ? K_EQUAL : K_LESS);
     }
     sState = *s;
     sStateValid = true;

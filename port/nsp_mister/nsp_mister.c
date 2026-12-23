@@ -291,9 +291,12 @@ static void CheckPastPalettesAndOam(void) {
     }
 }
 
+void dos_test_room_frame(void);
+
 // On the game's thread, once the last frame is drawn
 static void LogFrame(void) {
     CheckPastPalettesAndOam();
+    dos_test_room_frame();
     static double lastCpu, lastWaited;
     static bool tried;
     if (!tried) {

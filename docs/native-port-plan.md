@@ -452,7 +452,7 @@ a report's `.log`, `.inputs` and `.sav` replay here frame for frame. No decompil
 | R1 | Every game function the module patches to the SDK layer (`glue.txt`, 120) checked against SDK 2.0: arguments, struct sizes and layouts, return values, side effects | each one marked same / fixed / harmless, in a table here |
 | R2 | The host's DS hardware model checked where DoS can reach it: VRAM mirrors and 8-bit writes, palette and OAM, DMA modes, timers, divider and square root, IRQs, the 3D FIFO | each area marked as on the DS / fixed / not used by DoS |
 | R3 | (optional, only if players report many wrong pictures) the old recomp runner (melonDS hardware model) as a reference: scripted presses and screen capture, the same save and presses on both, screens compared room by room | |
-| R4 | Scripted runs through every menu, mode and overlay from the user's saves, reporting crashes, hangs and software fallbacks | all 39 overlays loaded at least once without a fault |
+| R4 | Scripted runs through every menu, mode and overlay from the user's saves, reporting crashes, hangs and software fallbacks | all 41 overlays loaded at least once without a fault (done 2026-12-23 for 39; 22 and 38 need a late save) |
 | R5 | The package: install guide (own ROM, patch, controller mapping), version in the log and on screen, save safety, one-step bug report (the run's files), known issues page | a first tagged release |
 
 R1, R2, R5 first; R4 once the drive scripts exist; R3 only if reports call for it.
@@ -486,6 +486,40 @@ The game's own ARM code for each one (`decomp/extracted/arm9/arm9.bin`, disassem
 | Timers | prescalers, cascade, reload on overflow, interrupts. **Fixed**: a reload written equal to the counter's value then was taken for no write; the module's register stub now tells the host it was a write (1 in 65,536 alarms would have run with the last reload) |
 | Divider, square root | 32/32, 64/32, 64/64; division by zero (±1 against the sign, the numerator as remainder, the flag) and the smallest number by −1 as on the DS |
 | Interrupts | raised as the display, timers and DMA reach them; taken where the SDK takes them (OS calls), handlers then update the hardware, as M4–M6 relied on |
+
+### R4: scripted runs through the game (2026-12-23)
+
+A test mode in the host does the driving (`port/nsp_mister/test_room.c`):
+- `DOS_TEST_ROOM=<sector>:<room>[:<x>:<y>[:<slot>[:<mode>]]]` starts the game in any room from a save, as DSVEdit's
+  room test does.
+- `DOS_UNLOCK_ALL=1` puts Boss Rush, Sound Mode and Julius Mode on the title menu.
+
+Each run's GPU frames were compared with the software renderer's (gpuframe).
+
+| Run | Result |
+|---|---|
+| Every room of the castle: 17 sectors, 410 rooms, 600 frames each from the user's save, run twice | no crash, hang or software fallback. All rooms ≥ 99.58% of pixels within 16 of software except the six fog rooms below |
+| The one room that came out wrong: Wizardry Lab room 26 | **fixed**: polygons asking for the depth test "equal" were drawn with less-or-equal, showing two blocks the DS hides. Now GL_EQUAL; that room went to 99.94%, no other room changed |
+| Pause menu: Equip, Use Item, Ability, Config, Enemy, Library, Magic Seal, the map, and Suspend (saves, back to the title) | all draw right; 99.98% within 16 |
+| Title modes: Sound Config, Sound Mode (tracks play and change), Boss Rush (from the title and as game mode 2), Julius Mode on a new file (Julius in the Lost Village), Enemy Set and Wireless (M7) | all start and run; ≥ 99.98% within 16 |
+| Overlays | 39 of 41 loaded without a fault. Not reached: 38 (the Menace fight) and 22 (Julius Mode's last room). Jumped to with an early save, Menace's room stops in its opening scene because the story flags don't match; both need a late-game save |
+
+Six rooms come out wrong, all from fog, which the GPU path doesn't draw: the Lost Village rooms 5, 6, 13 and 18 and the
+Abyss rooms 17 and 18. Their far background is clear and bright where the DS hazes and darkens it (85–95% of pixels
+within 16).
+
+### Known issues (for the release notes)
+
+- **Fog isn't drawn** in the six rooms above: their far background is brighter and clearer than on a DS.
+- **Translucent 3D over the 2D background is a little too strong** (Soma's trails, the tornado enemy).
+- **The blinking marker on the map** is slightly brighter or darker than on a DS.
+- **Wireless works as a DS with nobody nearby:** Soul Trade and VS Mode open and back out, but there's no one to
+  connect to.
+- **The touch screen isn't used:** the game runs with the "no required touch screen" patch, so the actions that need
+  touch on a DS are done with buttons.
+- **Heavy rooms can drop a frame now and then:** the game itself takes 13–15 ms of the 16.7 ms frame in the snowy
+  forest and at the first boss.
+- **Not reached by the tests:** the Menace fight and Julius Mode's last room. Reports from there are welcome.
 
 ## M7: the rest of the game (started 2026-12-22)
 
