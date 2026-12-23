@@ -17,8 +17,9 @@
 //   DOS_SCALE=int|fill|border   the largest whole scale, every DS pixel the same size (default: 512 x 384 for one
 //                               screen, the small one at half size in the window's corner, DOS_PIP_SIZE ignored), or
 //                               fill the window (2.5x), or the whole scale over a picture around it (DOS_BORDER)
-//   DOS_BORDER=<file.png>       the picture for DOS_SCALE=border: 640 x 480, the window's size, drawn behind the
-//                               screens, so its middle (x 64 to 575, y 48 to 431 for one screen) is the game's
+//   DOS_BORDER=<file.png>       the picture for DOS_SCALE=border: 640 x 480, the window's size, drawn over the big
+//                               screen and under the small one, by its alpha: where the game shows (x 64 to 575,
+//                               y 48 to 431 for one screen) it is transparent, and its edges there may round it
 //   DOS_VSYNC=0|1               swaps wait for the screen (default 1)
 //   DOS_MISTER_3D=0             keeps the 3D layer in software
 //   DOS_MISTER_AUDIO=0          no sound to /dev/MrAudio
@@ -618,7 +619,7 @@ int dos_mister_begin(DosMisterPlace places[2]) {
 
 void dos_mister_end(void) { pnd_swap(); }
 
-// The border, over the cleared window, before the screens; the matrices and the state as they were
+// The border, over the big screen and under the small one; the matrices and the state as they were
 static void DrawBorder(void) {
     p_MatrixMode(K_PROJECTION);
     p_PushMatrix();
@@ -647,7 +648,7 @@ static void DrawBorder(void) {
     p_PopMatrix();
 }
 
-void dos_mister_background(void) {
+void dos_mister_border(void) {
     if (sState == 1 && sBorder) {
         DrawBorder();
     }
@@ -698,10 +699,6 @@ bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bott
     SetupState();
     p_ClearColor(0, 0, 0, 1);
     p_Clear(K_COLOR_BUFFER_BIT);
-    if (sBorder) {
-        DrawBorder();
-        SetupState();
-    }
     // The big screen first, the small one over it
     const int order[2] = {main, second};
     for (int i = 0; i < 2; i++) {
@@ -720,6 +717,10 @@ bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bott
             Quad(sTex[T_OVER], rect[s]);
             p_Disable(K_BLEND);
             Brightness(split, rect[s]);
+        }
+        if (i == 0 && sBorder) {
+            DrawBorder();
+            SetupState();
         }
     }
     pnd_swap();

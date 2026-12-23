@@ -26,6 +26,7 @@ docker exec "$NAME" clang-20 $TARGET -O2 -shared -fPIC -fuse-ld=lld-20 -o /port/
   /port/tools/pcprof.c
 cp "$PORT/patches/dos_no_required_touch_screen_v1.1.ips" "$OUT/"
 sed 's/\r$//' "$PORT/mister/native/run_dos.sh" > "$OUT/run_dos.sh"
+cp "$PORT/mister/native/border.png" "$OUT/border.png"
 # Pinedra's driver (LGPL) and core (GPL) from the SDK release, as its ports ship them: never in the repository
 PND="${PINEDRA_SDK:-$SRC/pinedra/sdk/pinedra-sdk-0.5.83}"
 cp "$PND/lib/libGL.so.1" "$PND/lib/segv_report.so" "$OUT/lib/"

@@ -23,8 +23,9 @@
 
 void dos_gl_adopt(void *(*proc)(const char *));
 void dos_gl_frame_start(void);
-// The MiSTer's border (port/mister/mister_present.c), drawn after the clear; absent in the PC tools
-__attribute__((weak)) void dos_mister_background(void);
+// The MiSTer's border (port/mister/mister_present.c), over the big screen and under the small one; absent in the PC
+// tools
+__attribute__((weak)) void dos_mister_border(void);
 void dos_gl3d_set_composite(int on);
 void dos_gl3d_set_view(float x, float y, float kx, float ky, const int box[4]);
 void dos_gl3d_draw(const Gpu3dPolygonList *list);
@@ -295,9 +296,6 @@ void dos_gpu_frame_run(void) {
     const double t0 = Now();
     s3d = 0;
     dos_gl_frame_start();
-    if (dos_mister_background != NULL) {
-        dos_mister_background();
-    }
     const int screenA = (sJob.frame.powcnt & 0x8000) ? 0 : 1;
     for (int i = 0; i < sJob.count; i++) {
         const DosPlace *place = &sJob.places[i];
@@ -308,6 +306,9 @@ void dos_gpu_frame_run(void) {
             g2gl_draw_blank(0.0f, &place->rect);
         } else {
             DrawEngine(engine, &place->rect);
+        }
+        if (i == 0 && dos_mister_border != NULL) {
+            dos_mister_border();
         }
     }
     g_dos_gpu_times.frames++;

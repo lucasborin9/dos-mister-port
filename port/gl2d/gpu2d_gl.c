@@ -1003,6 +1003,7 @@ void g2gl_draw_bitmap(int slot, const uint16_t *pixels, uint16_t masterBright, c
     g2gl_draw_picture(slot, sPixels, rect);
     Begin2d();
     MasterBright(masterBright);
+    Flush(); // before what the caller draws next by itself (the MiSTer's border)
     gl_Disable(K_SCISSOR_TEST);
 }
 
