@@ -18,19 +18,18 @@ ever committed.
    scp dist/Scripts/dos_setup.sh root@<mister-ip>:/media/fat/Scripts/
    ```
 2. Put your ROM in `/media/fat/dos-native/` or `/media/fat/games/NDS/`, under any name.
-3. In MiSTer's menu, open **Scripts** and run **dos_setup**. It:
+3. In MiSTer's menu, open **Scripts** and run **dos_setup**. It asks nothing. It:
    - finds your ROM, checks that it's the USA release (by its SHA-1), and copies it into `dos-native` under the name
      the game uses;
    - puts **CV Dawn of Sorrow** in the menu, under *Other*, and starts the launcher that plays it (now and at every
-     boot);
-   - asks for the settings: the display (integer, full picture or integer with a border), the two screens' layout,
-     the small screen's corner, and 240 lines for a 15 kHz CRT.
+     boot).
 4. Start **Other > CV Dawn of Sorrow**. The first time, map the controller for it (A to R3). To use the right stick,
    also map **Stick 2** in the MiSTer main menu's *Define joystick buttons*: the core's own mapping screen doesn't
    ask for sticks. Load another core from the OSD to quit; your save is the `.sav` file next to the ROM.
 
-Run **dos_setup** again to change the settings; they apply from the next start. `dos_setup.sh --off` (over ssh) takes
-the game out of the menu and the launcher out of the boot.
+The display is chosen while playing (see Controls) and remembered. The few other settings are in `settings.txt`
+(see Settings). Running **dos_setup** again does no harm; `dos_setup.sh --off` (over ssh) takes the game out of the
+menu and the launcher out of the boot.
 
 Each game started from the menu leaves its log, its buttons (`.inputs`) and the save as it was at the start (`.sav`)
 in `dos-native/logs/` (the last ten runs). Those three files replay the run exactly on a PC, so they make a complete
@@ -57,8 +56,8 @@ The DS buttons are where you mapped them. The extra buttons a DS doesn't have co
 | L3 | Shows or hides the small screen |
 | R3 | Swaps which screen is big |
 | L2 or R2 held | Shows the other screen in the big screen's place until you let go |
-| Right stick right / left | Next or previous border, then no border |
-| Right stick up / down | Switches between full screen and integer (2×) |
+| Right stick right / left | Next or previous border, then no border (integer 2×) |
+| Right stick up / down | Full screen, or back to integer as it was, with its border |
 
 Select, L and R belong to the game only. The last display style you chose is remembered for the next start
 (`config/dos-border.txt`; delete it to go back to the settings below). `DOS_HOTKEYS=0` gives L2, R2, L3, R3 and the
@@ -66,9 +65,10 @@ right stick back to the game.
 
 ## Settings
 
-`dos_setup` writes these to `/media/fat/dos-native/settings.txt`, lines of `NAME=value`, which can also be edited by
-hand. For `run_dos.sh` a value can be set before the command, for example
-`DOS_SCALE=border sh /media/fat/dos-native/run_dos.sh 1200`; it wins over the file.
+Lines of `NAME=value` in `/media/fat/dos-native/settings.txt` apply at every start; without the file, the defaults
+below apply. For `run_dos.sh` a value can also be set before the command, for example
+`DOS_SCALE=border sh /media/fat/dos-native/run_dos.sh 1200`; it wins over the file. `DOS_SCALE` is only the first
+start's display: after that, the one chosen with the right stick is used.
 
 | Setting | Values |
 | --- | --- |

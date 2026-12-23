@@ -1,6 +1,6 @@
 # Read by play.sh and run_dos.sh (sourced, with HERE set): settings.txt in this folder, lines of NAME=value, sets
 # any of the names below for the game. Something already set when the game starts goes first, so a test over ssh can
-# still override them. dos_setup.sh (in MiSTer's Scripts) writes the file; it may be edited by hand too.
+# still override them. The file is written by hand; without it the game's defaults apply.
 #   DOS_SCREENS=pip|stacked|side|top|bottom   the layout (pip: the game's screen big, the map small in a corner)
 #   DOS_PIP_CORNER=tr|tl|br|bl                the small screen's corner
 #   DOS_PIP_MAIN=bottom|top                   which screen is the big one at the start

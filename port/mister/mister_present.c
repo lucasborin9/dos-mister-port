@@ -21,11 +21,11 @@
 //                               over the big screen and under the small one, by their alpha: where the game shows
 //                               (x 64 to 575, y 48 to 431 for one screen) transparent, and their edges there may round
 //                               it. A folder's, up to 8, in the order of their names. The right stick pushed right
-//                               shows the next one, left the one before, with none (whole scale or fill, as last
-//                               chosen) after the last and before the first; pushed up or down, fill or the whole
-//                               scale without a border, the one it isn't. The choice is kept in dos-border.txt under
-//                               XDG_CONFIG_HOME (a border's file name, int or fill), over DOS_SCALE, until the file
-//                               goes
+//                               shows the next one, left the one before, with none (the whole scale) after the last
+//                               and before the first; pushed up or down, fill, or back from it to the whole scale as
+//                               it was, its border too. The choice is kept in dos-border.txt under XDG_CONFIG_HOME (a
+//                               border's file name, int, or fill and the whole scale's to go back to), over
+//                               DOS_SCALE, until the file goes
 //   DOS_VSYNC=0|1               swaps wait for the screen (default 1)
 //   DOS_MISTER_3D=0             keeps the 3D layer in software
 //   DOS_MISTER_AUDIO=0          no sound to /dev/MrAudio
@@ -127,6 +127,7 @@ static char sBorderName[MAX_BORDERS][64];
 static int sBorders;     // loaded
 static int sBorder = -1; // shown, or -1 none
 static bool sFill;       // without a border: filling the window, else the whole scale
+static int sLastInt = -1; // the whole scale's border (or -1 none) to go back to from fill
 static unsigned sTex[T_COUNT];
 static uint32_t sPad[TEX * TEX];
 static DosMisterSplit sSplit[2];
@@ -237,19 +238,24 @@ static void BorderFile(char *out, size_t size) {
 // A border (its index), or none (-1) with the window filled or the whole scale
 static void ShowStyle(int border, bool fill, bool keep) {
     sBorder = border;
-    sFill = fill;
-    sIntScale = sBorder >= 0 || !sFill;
+    sFill = fill && border < 0;
+    sIntScale = !sFill;
+    if (sIntScale) {
+        sLastInt = sBorder;
+    }
     const char *name = sBorder >= 0 ? sBorderName[sBorder] : sFill ? "fill" : "int";
     if (keep) {
         char file[512];
         BorderFile(file, sizeof file);
         FILE *f = fopen(file, "w");
         if (f != NULL) {
-            fprintf(f, "%s\n", name);
+            // fill keeps the whole scale's style it goes back to
+            fprintf(f, "%s%s%s\n", name, sFill ? " " : "", sFill ? (sLastInt >= 0 ? sBorderName[sLastInt] : "int") : "");
             fclose(f);
         }
     }
-    fprintf(stderr, "[mister] screen style %s\n", name);
+    fprintf(stderr, "[mister] screen style %s%s%s\n", name, sFill ? ", back to " : "",
+            sFill ? (sLastInt >= 0 ? sBorderName[sLastInt] : "int") : "");
 }
 
 static bool Open(void) {
@@ -322,19 +328,20 @@ static bool Open(void) {
     {
         int chosen = !strcmp(scale, "border") && sBorders > 0 ? 0 : -1;
         bool fill = sFill;
-        char file[512], name[64] = "";
+        char file[512], name[64] = "", back[64] = "";
         BorderFile(file, sizeof file);
         FILE *f = fopen(file, "r");
         if (f != NULL) {
-            // int, fill (none: an older file's, DOS_SCALE's scale), or one of the borders; one no longer there leaves
-            // DOS_SCALE's choice
-            if (fscanf(f, "%63s", name) == 1) {
+            // int, fill and what it goes back to, or one of the borders (none: an older file's, DOS_SCALE's scale);
+            // a border no longer there leaves DOS_SCALE's choice
+            if (fscanf(f, "%63s %63s", name, back) >= 1) {
                 if (!strcmp(name, "int") || !strcmp(name, "fill") || !strcmp(name, "none")) {
                     chosen = -1;
                     fill = !strcmp(name, "fill") || (!strcmp(name, "none") && fill);
                 }
                 for (int i = 0; i < sBorders; i++) {
                     chosen = !strcmp(name, sBorderName[i]) ? i : chosen;
+                    sLastInt = !strcmp(back, sBorderName[i]) ? i : sLastInt;
                 }
             }
             fclose(f);
@@ -604,12 +611,12 @@ static uint32_t Controls(int *count, char *name, size_t nameSize) {
         if (!pushed && (ax >= STICK_PUSHED || ay >= STICK_PUSHED)) {
             pushed = true;
             if (ax >= ay && sBorders > 0) {
-                // -1 (none) to sBorders - 1, round
-                const int next = (sBorder + 1 + (x > 0 ? 1 : sBorders)) % (sBorders + 1) - 1;
-                ShowStyle(next, sFill, true);
+                // The whole scale's borders, -1 (none) to sBorders - 1, round; from fill, on from the one it left
+                const int from = sFill ? sLastInt : sBorder;
+                ShowStyle((from + 1 + (x > 0 ? 1 : sBorders)) % (sBorders + 1) - 1, false, true);
             } else if (ay > ax) {
-                // From a border to fill, else the other of fill and the whole scale
-                ShowStyle(-1, sBorder >= 0 || !sFill, true);
+                // Fill, or back from it to the whole scale as it was
+                ShowStyle(sFill ? sLastInt : -1, !sFill, true);
             }
         } else if (pushed && ax < STICK_BACK && ay < STICK_BACK) {
             pushed = false;

@@ -3,7 +3,7 @@
 # the Pinedra core under the game's name, from the shortcut dos_setup.sh put in the menu. It plays until the player
 # loads another core from the OSD; the driver then ends the game with status 75, which goes back to the launcher as
 # it is, so the core that was picked stays.
-# The settings are settings.txt's (settings.sh says what it may hold; dos_setup.sh writes it). Each run's files go to
+# The settings are settings.txt's, if there is one (settings.sh says what it may hold). Each run's files go to
 # logs/ here: the log, the buttons (.inputs) and the save as it was at the start (.sav), which together replay the run
 # on a PC, so a bug report is those three files. The last ten runs are kept.
 HERE="$(cd "$(dirname "$0")" && pwd)"

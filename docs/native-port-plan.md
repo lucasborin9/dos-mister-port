@@ -518,15 +518,15 @@ fogs both by the far wall's depth, after the polygons, which a vertex can't know
 - `dos_setup.sh` (MiSTer's Scripts menu, from `dist/Scripts/`) follows the Pinedra SDK's standalone `setup.sh`: it
   finds the ROM in `dos-native` or `games/NDS` by size and SHA-1 and copies it in under the game's name, adds the
   launcher's boot line to `linux/user-startup.sh` and the shortcut `_Other/CV Dawn of Sorrow.mgl` (setname
-  "CV Dawn of Sorrow", the core `dos-native/core/PinedraSDK`), starts the launcher, then asks the display, the
-  layout, the small screen's corner and which screen is big, and 240p, into `settings.txt` (`dialog` when the MiSTer
-  has it, numbered questions otherwise). A new display choice removes `config/dos-border.txt`. `--off` undoes it.
+  "CV Dawn of Sorrow", the core `dos-native/core/PinedraSDK`), starts the launcher. It asks nothing (the user's
+  choice): the display is chosen in play and remembered, the rest is `settings.txt` by hand. `--off` undoes it.
+- The right stick's up/down goes from the whole scale to fill and back to the whole scale as it was, its border too
+  (`sLastInt`, kept in `dos-border.txt` as `fill <border or int>`).
 - The SDK's `launcher.sh` starts `play.sh` (by `launcher.txt`) when MiSTer loads the core under that name. `play.sh`
   plays with no time limit, the HUD off, and passes the exit status on (75: another core was loaded); its log, inputs
   and starting save go to `logs/`, the last ten kept. `settings.sh` reads `settings.txt` for it and `run_dos.sh`.
 - Tested in the build container against a stand-in `/media/fat` (first run, runs again, `--off`, no ROM) and
-  `play.sh` on the emulated driver. Not yet on the MiSTer: the launcher's start from the menu, and whether the
-  Scripts console has `dialog` and takes the controller.
+  `play.sh` on the emulated driver. Not yet on the MiSTer: the launcher's start from the menu.
 
 ### Known issues (for the release notes)
 

@@ -44,8 +44,9 @@ in `docs/native-port-plan.md`. The user plays on a **15 kHz CRT**, with HDMI als
 ## What to fix next, in order
 
 **R5's setup script is built (2026-12-23)** (plan, R5): `dos_setup.sh`, `play.sh`, `launcher.txt` and the SDK's
-`launcher.sh`, tested in the container. Next: the user's test on the MiSTer (the menu shortcut, the launcher, the
-Scripts console's input), then fix what it shows.
+`launcher.sh`, tested in the container. It asks nothing (the user's choice, 2026-12-23): the display is chosen in
+play with the right stick and remembered. Next: the user's test on the MiSTer (the menu shortcut and the launcher),
+then fix what it shows.
 
 **How the user wants to work (2026-12-22):** the frame drops are solved; go on with the port, and fix issues as they
 show up when playing, not in rounds of small refinements. The user's play reports and run logs are the queue. Items 1–4
