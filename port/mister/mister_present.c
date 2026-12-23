@@ -318,8 +318,9 @@ static bool Open(void) {
         BorderFile(file, sizeof file);
         FILE *f = fopen(file, "r");
         if (f != NULL) {
+            // "none", or one of the borders; one no longer there leaves DOS_SCALE's choice
             if (fscanf(f, "%63s", name) == 1) {
-                chosen = -1;
+                chosen = !strcmp(name, "none") ? -1 : chosen;
                 for (int i = 0; i < sBorders; i++) {
                     chosen = !strcmp(name, sBorderName[i]) ? i : chosen;
                 }
