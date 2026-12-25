@@ -665,3 +665,13 @@ swap. Alpha blending and master brightness are done; the rest is listed at the t
   wrong pixels a room -> 0. **Mesa doesn't show the two-sample fault:** a first version passed there and was worse on the model.
 - On the MiSTer the first version held 59.2 to 60 fps over 11,100 frames of play, the 3D drawing 1.4 ms a frame on average, 2.7 at most
   (0.9 and 1.4 in the log before, of other rooms). The version with the scaled quads is not tested there yet.
+- The user sees no more lines (2026-12-25).
+
+### Purple pixels blinking in the snowy forest's trees (user's report, 2026-12-25): the game's own
+
+- Some 50 pixels in the trees of sector 0's rooms 1, 14 and 16 change between dark blue and purple every two frames. The software
+  picture has them too, and so did v1.0.1: neither the GPU path nor the fix for thin lines makes them.
+- The game swaps the forest's palettes with a second set, a shade brighter, every two frames. Both sets are in the ROM (overlay 14, from
+  0x022DB4A8). In the second one, colour 9 of the second row is 0x4405 (5, 0, 17); its twin is 0x4585 (5, 12, 17), and its
+  neighbours differ by one step only, so it looks like a slip in the game's data.
+- A real DS should blink as well, softened by its slow screen: not checked on one. Left as it is.
