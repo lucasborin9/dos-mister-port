@@ -68,6 +68,7 @@ R3 and the right stick back to the game.
   filled before it plays).
 - **Timers and alarms** fixed where they could fire with the wrong timing.
 - **Buttons stuck from the start** (1.0.1): a button held while the game started could stay down for the whole run.
+- **Thin lines between tiles** (1.0.1): one-pixel lines showed in the picture, most of all when it fills the screen on HDMI.
 - **New rooms:** their textures are prepared faster, which should shorten the hitch at some doors (not yet measured on a
   MiSTer).
 - A test mode (`DOS_TEST_ROOM`, `DOS_UNLOCK_ALL`) used to visit all 410 rooms, the menus and every title-screen mode.
