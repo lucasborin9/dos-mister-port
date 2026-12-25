@@ -156,8 +156,8 @@ also needs a ROM file (header, FAT, FNT, overlay table).
 - Sound: `pc_sound_advance`'s mixed frames go to `dos_mister_audio_write` in place of the SDL stream.
 - Input: SDL gamepads as on the recomp route. The native scripts never set `SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT` as
   `run_play.sh` does, so up to v1.0.0 SDL also opened the real pad, and a button held while the game started stayed down
-  for the whole run. Since 2026-12-25 `InputOpen` (`mister_present.c`) sets it. The user reports the build works on the MiSTer
-  (v1.0.0-3-g449e0a7); its log is not read yet.
+  for the whole run. Since 2026-12-25 `InputOpen` (`mister_present.c`) sets it. On the MiSTer
+  (v1.0.0-3-g449e0a7) the log shows only our pad opened, where the earlier logs show the real one too.
 - Build: armhf with the existing toolchain and SDL3 prefix, linked `-no-pie` at 0x20000000 (the memory map's
   fixed addresses, as found in M3).
 
