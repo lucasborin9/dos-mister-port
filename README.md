@@ -7,7 +7,7 @@ and the Pinedra GPU core draws both screens. It plays at 60 fps on HDMI and on a
 You need your own USA ROM dump (game code `ACVE`). No game data is included, and nothing derived from the ROM is
 ever committed.
 
-**Status (2026-12-23):** the whole game is playable; the remaining work is fixing what players find.
+**Status (2026-12-25, 1.0.1):** the whole game is playable; the remaining work is fixing what players find.
 
 ## Installing and playing
 
@@ -67,6 +67,9 @@ R3 and the right stick back to the game.
 - **Opening video sound:** no longer clipping (12 dB lower) and no longer crackling (the video's sound buffer is now
   filled before it plays).
 - **Timers and alarms** fixed where they could fire with the wrong timing.
+- **Buttons stuck from the start** (1.0.1): a button held while the game started could stay down for the whole run.
+- **New rooms:** their textures are prepared faster, which should shorten the hitch at some doors (not yet measured on a
+  MiSTer).
 - A test mode (`DOS_TEST_ROOM`, `DOS_UNLOCK_ALL`) used to visit all 410 rooms, the menus and every title-screen mode.
 
 ## Known issues
