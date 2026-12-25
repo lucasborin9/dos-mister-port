@@ -154,7 +154,9 @@ also needs a ROM file (header, FAT, FNT, overlay table).
   HDMI/CRT layouts) in place of the SDL GPU upload; the 3D engine uses the GL renderer (`NITROSDK_PC_RENDERER=gl`,
   already in `patches/nitrosdk-pc-dos.patch`). The GPU 2D path from M3 replaces the software 2D in M6.
 - Sound: `pc_sound_advance`'s mixed frames go to `dos_mister_audio_write` in place of the SDL stream.
-- Input: SDL gamepads as on the recomp route (`SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT`), unchanged.
+- Input: SDL gamepads as on the recomp route. The native scripts never set `SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT` as
+  `run_play.sh` does, so up to v1.0.0 SDL also opened the real pad, and a button held while the game started stayed down
+  for the whole run. Since 2026-12-25 `InputOpen` (`mister_present.c`) sets it. Not yet tested on the MiSTer.
 - Build: armhf with the existing toolchain and SDL3 prefix, linked `-no-pie` at 0x20000000 (the memory map's
   fixed addresses, as found in M3).
 
