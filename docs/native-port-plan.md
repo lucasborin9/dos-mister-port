@@ -647,3 +647,17 @@ swap. Alpha blending and master brightness are done; the rest is listed at the t
 - 2D alone: the swap waits ~5.4 ms, the driver and GPU's time for the frame on core 2. It overlaps our thread's work
   (with 3D, the swap is 0.4 ms).
 - The first frame's spike (decoding every layer and sprite, ~15 ms) happens again at each room or screen change.
+
+### Thin lines between tiles (2026-12-25, GitHub issue 1)
+
+- **Seen:** one-pixel vertical lines at `fill` (2.5x) on HDMI, 16 DS pixels apart; a very few at 2x.
+- **Causes:** the game draws mirrored tiles a quarter of a texel back; the quads' corners come out ~0.02 off the whole DS
+  pixel; and Pinedra takes two samples a pixel but the texture at its middle, so a side inside a window pixel mixed two
+  tiles, one of them read past its end. The DS's one sample a pixel hides the first two.
+- **Fix:** quads that show their texture texel for pixel go on whole window pixels, their texture a tenth of a texel inside
+  (`FitAxis`, `FitQuad` in `gpu3d_gl.c`; `Side`, `Sides` in `gpu2d_gl.c`). Scaled quads, turned ones and those in
+  perspective are left alone.
+- **Checked:** the 410 recorded rooms with Mesa at 2.5x: pixels in such lines 109,808 -> 561 (3D models); no room further
+  from the software picture at 1x, 2x or 2.5x, 110 rooms closer at 2x. Pinedra's bit-exact model, five rooms: up to 1,167
+  wrong pixels a room -> 0. **Mesa doesn't show the two-sample fault:** a first version passed there and was worse on the model.
+- Cost under qemu 0.5 ms a frame of drawing (qemu makes such sums dear); not measured on the MiSTer yet.
