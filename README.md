@@ -1,4 +1,4 @@
-# Dawn of Sorrow for MiSTer (native ARM)
+# Dawn of Sorrow for MiSTer FPGA (native ARM)
 
 A work-in-progress port of *Castlevania: Dawn of Sorrow* (USA) to the MiSTer DE10-Nano. The game's own ARM code runs
 natively on the MiSTer's Cortex-A9 inside a host that stands in for the DS's hardware and system code (NitroSDK-PC),
