@@ -655,9 +655,13 @@ swap. Alpha blending and master brightness are done; the rest is listed at the t
   pixel; and Pinedra takes two samples a pixel but the texture at its middle, so a side inside a window pixel mixed two
   tiles, one of them read past its end. The DS's one sample a pixel hides the first two.
 - **Fix:** quads that show their texture texel for pixel go on whole window pixels, their texture a tenth of a texel inside
-  (`FitAxis`, `FitQuad` in `gpu3d_gl.c`; `Side`, `Sides` in `gpu2d_gl.c`). Scaled quads, turned ones and those in
+  (`FitAxis`, `FitQuad` in `gpu3d_gl.c`; `Side`, `Sides` in `gpu2d_gl.c`). Turned quads and those in
   perspective are left alone.
+- **The first version (2b1a2d5) left scaled quads alone too, and so opened a gap a pixel high** beside a scaled piece of the
+  same sprite; OoE showed it. Their sides now go by the same rule. DoS's rooms at 2.5x, a stricter count: 232 -> 82 pixels in
+  horizontal lines, vertical the same.
 - **Checked:** the 410 recorded rooms with Mesa at 2.5x: pixels in such lines 109,808 -> 561 (3D models); no room further
   from the software picture at 1x, 2x or 2.5x, 110 rooms closer at 2x. Pinedra's bit-exact model, five rooms: up to 1,167
   wrong pixels a room -> 0. **Mesa doesn't show the two-sample fault:** a first version passed there and was worse on the model.
-- Cost under qemu 0.5 ms a frame of drawing (qemu makes such sums dear); not measured on the MiSTer yet.
+- On the MiSTer the first version held 59.2 to 60 fps over 11,100 frames of play, the 3D drawing 1.4 ms a frame on average, 2.7 at most
+  (0.9 and 1.4 in the log before, of other rooms). The version with the scaled quads is not tested there yet.
