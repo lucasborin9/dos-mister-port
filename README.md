@@ -7,7 +7,7 @@ and the Pinedra GPU core draws both screens. It plays at 60 fps on HDMI and on a
 You need your own USA ROM dump (game code `ACVE`). No game data is included, and nothing derived from the ROM is
 ever committed.
 
-**Status (2026-12-25, 1.0.1):** the whole game is playable; the remaining work is fixing what players find.
+**Status (2026-12-26, 1.0.2):** the whole game is playable; the remaining work is fixing what players find.
 
 ## Installing and playing
 
