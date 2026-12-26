@@ -29,9 +29,10 @@ The display is chosen while playing (see Controls) and remembered. The few other
 (see Settings). Running **dos_setup** again does no harm; `dos_setup.sh --off` (over ssh) takes the game out of the
 menu and the launcher out of the boot.
 
-Each game started from the menu leaves its log, its buttons (`.inputs`) and the save as it was at the start (`.sav`)
-in `dos-native/logs/` (the last ten runs). Those three files replay the run exactly on a PC, so they make a complete
-bug report.
+A game started from the menu leaves no files but your save. To report a problem, record a session: start the game with
+`sh /media/fat/dos-native/run_dos.sh log` over ssh, or put `KEEP_LOGS=1` in `settings.txt` to record every session. Each
+recorded session leaves its log, its buttons (`.inputs`) and the save as it was at the start (`.sav`) in
+`dos-native/logs/` (the last ten). Those three files let the run be replayed on a PC, so they make a complete bug report.
 
 ## Controls
 
@@ -98,6 +99,7 @@ start's display: after that, the one chosen with the right stick is used.
 | `DOS_SCALE` | `int` (default: 2×, every pixel the same size), `fill` (the whole picture, 2.5×), `border` (2× with the first border) |
 | `DOS_BORDER` | a border PNG or a folder of them (default `borders/`) |
 | `PND_240P=1` | 240 lines without interlace, for a 15 kHz CRT |
+| `KEEP_LOGS=1` | every session started from the menu leaves its files in `logs/` (default: none) |
 | `DOS_ICE_ANY_ATTACK=0` | only the weapon breaks ice blocks, as with the patch alone |
 | `DOS_GPU=0` | draws on the CPU (slower; for comparing) |
 
@@ -114,6 +116,7 @@ logo, sky, characters on both sides, and a DS Lite.
 | Command | What it does |
 | --- | --- |
 | `sh /media/fat/dos-native/run_dos.sh [seconds]` | Plays (default 180 seconds). |
+| `run_dos.sh log` | Starts the game as the menu does, with no time limit, and keeps this session's files in `logs/`. |
 | `run_dos.sh measure` | Plays by itself from a new game to the first fight (about 3.5 minutes) and measures where the time goes. Leave the controller alone; your save isn't touched. |
 | `run_dos.sh replay dos-<time> [from] [to]` | Plays one of your runs again (next to the script or in `logs/`) from its `.inputs` and `.sav`, up to frame `to` (default 15000), and measures from frame `from` on (default 6500). |
 

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Dawn of Sorrow on NitroSDK-PC's host on the MiSTer, drawn by the GPU (M6).
 #   sh /media/fat/dos-native/run_dos.sh [seconds, default 180]
+#   sh /media/fat/dos-native/run_dos.sh log      starts the game as MiSTer's menu does, as long as you like, and keeps this session's log, buttons and
+#                                                 save in logs/ (KEEP_LOGS=1 in settings.txt: every session's)
 #   sh /media/fat/dos-native/run_dos.sh measure  plays by itself to the first fight (~3.5 min) and notes where the time goes
 #                                                 from the first street on; leave the controller alone. It starts
 #                                                 without a save and never touches yours
@@ -30,6 +32,22 @@ ROM="$HERE/Castlevania - Dawn of Sorrow (USA).nds"
 [ -f "$ROM" ] || { echo "Put your ROM here first: $ROM"; exit 1; }
 
 . "$HERE/settings.sh"
+
+# log: the game as MiSTer's menu starts it, this once with its files kept in logs/ (play.sh)
+if [ "$SECS" = log ]; then
+  MGL="/media/fat/_Other/CV Dawn of Sorrow.mgl"
+  [ -f "$MGL" ] || { echo "Run dos_setup from MiSTer's Scripts menu first"; exit 1; }
+  OTHER="$(cat /tmp/dos-native.lock/pid 2>/dev/null)"
+  if [ -n "$OTHER" ] && grep -qE "run_dos|play.sh" "/proc/$OTHER/cmdline" 2>/dev/null; then
+    echo "The game is running: leave it first (load another core or the menu)"; exit 1
+  fi
+  "$HERE/launcher.sh"; sleep 1 # does nothing if it already waits for the core
+  touch /tmp/dos-log-next
+  ( echo "load_core $MGL" > /dev/MiSTer_cmd ) & CMD=$!
+  sleep 1; kill $CMD 2>/dev/null
+  echo "Dawn of Sorrow is starting. Play as long as you like; this session's files go to $HERE/logs"
+  exit 0
+fi
 
 # One run at a time: two would share the GPU and the sound, and the first to end would load the menu over the other
 LOCK=/tmp/dos-native.lock
